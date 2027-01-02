@@ -643,6 +643,18 @@ async function loadAutomationStatusFromGsheet() {
     return;
   }
   const generation = getGsheetConnectionGeneration();
+  if(typeof _operatingProjectionRoute734==='function'&&_operatingProjectionRoute734(targetUrl)){
+    // The authenticated display receipt proves stored valuation only. It must
+    // not invent a successful scheduled run or retry an obsolete legacy API.
+    if(typeof _refreshOperatingDisplay734==='function')await _refreshOperatingDisplay734();
+    if(!isGsheetConnectionCurrent(targetUrl,generation)||document.getElementById('automationStatusBody')!==body)return;
+    const view=typeof _operatingDisplayStatus734==='function'?_operatingDisplayStatus734(targetUrl,generation):null;
+    badge.textContent=view?.operatingStatus?'정규 제어 확인':view?'저장 평가 확인':'조회 확인 필요';badge.style.color=view?'var(--green-lt)':'var(--amber)';
+    body.replaceChildren();
+    const status=document.createElement('div');status.textContent=view?view.date+' 저장 평가 · '+view.count+'종목 · 세대 '+view.generation:'검증된 저장 평가가 아직 없습니다.';body.append(status);
+    const note=document.createElement('div');note.textContent=view?.operatingStatus?'정규 제어 확인: '+view.operatingStatus.checkedAt+' · 운영 예약 8개. 실제 금융 저장·발행 성공과는 별도입니다.':'정규 실행·공동 발행·백업의 실제 영수증은 별도 운영 확인이 필요합니다. 이전 저장소 상태를 최신 운영 실패로 표시하지 않습니다.';body.append(note);
+    return;
+  }
   const isCurrentPane = () => isGsheetConnectionCurrent(targetUrl, generation)
     && document.getElementById('automationStatusBody') === body
     && document.getElementById('automationStatusBadge') === badge;

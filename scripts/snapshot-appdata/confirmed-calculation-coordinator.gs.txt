@@ -26,7 +26,9 @@ function _makeConfirmedCalculationCoordinator_(writer,hash,calculateDay){
    if(!req||typeof req.credential!=='string'||typeof req.epoch!=='string'||
       typeof req.kind!=='string'||typeof req.date!=='string')fail('REQUEST');
    const auth={credential:req.credential,epoch:req.epoch};
-   const cap=writer.capture({action:'read',...auth}),head=cap.head;
+   const combined=typeof writer.captureConfirmedJob==='function'&&req.expectedSource!=null&&Array.isArray(req.checkpoint);
+   const cap=combined?writer.captureConfirmedJob({...auth,kind:req.kind,date:req.date,source:req.expectedSource,
+    eventId:_confirmedInputWorkKey_(req.epoch,req.kind,req.date,req.expectedSource,hash)}):writer.capture({action:'read',...auth}),head=cap.head;
    const checkpoint=_confirmedJobCheckpoint_(head);
    if(head.epoch!==req.epoch)fail('EPOCH');
    const m=_confirmedInputManifest_(cap.bundle,hash);
@@ -57,7 +59,7 @@ function _makeConfirmedCalculationCoordinator_(writer,hash,calculateDay){
        found.receipt.afterDigest===found.head.digest&&same(found.receipt.source,found.head.source),
      refreshRequired:true};
    }
-   const existing=lookup();
+   const existing=combined?cap.lookup:lookup();
    if(existing.receipt)return result(existing,true);
    if(!same(_confirmedJobCheckpoint_(existing.head),checkpoint))fail('STALE_CAPTURE');
    if(req.checkpoint!==undefined&&!same(req.checkpoint,checkpoint))fail('STALE_CHECKPOINT');

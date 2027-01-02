@@ -6,15 +6,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {selfTest as testProcessAudit} from './issue507-worker-execution-audit.mjs';
+import {selfTest as testLedgerWorker} from './issue507-ledger-worker-readonly.mjs';
 import {summarizeBackfillStatus,assessWorkerRunCheckpoint} from './diagnose-backfill-status.mjs';
 
 // Test the workflow's exact routing without requiring an npm dependency:
 // the dedicated production contract runner intentionally has no npm install.
 function assertIssue507ManualHistoricalScope(sourceText) {
- assert.match(sourceText,/^on:\s*$/m);
- assert.match(sourceText,/^  workflow_dispatch:\s*$/m);
- assert.doesNotMatch(sourceText,/^  schedule:/m);
- assert.match(sourceText,/^      - 'scripts\/diagnose-backfill-status\.mjs'$/m);
+ assert.match(sourceText,/^on:\n  workflow_dispatch:\n\npermissions:/m);
+ assert.doesNotMatch(sourceText,/^  (schedule|pull_request|push|workflow_run):/m);
  const heavy=sourceText.split('\n  operational-readonly:\n')[1]
    ?.split('\n  status-only:\n')[0];
  const light=sourceText.split('\n  status-only:\n')[1];
@@ -27,7 +26,9 @@ function assertIssue507ManualHistoricalScope(sourceText) {
  assert.match(heavy,/run: node scripts\/issue507-ledger-worker-readonly\.mjs/);
  assert.match(heavy,/run: node scripts\/issue507-deferred-source-audit-readonly\.mjs/);
  assert.match(light,
-  /^    if: github\.ref == 'refs\/heads\/main' && github\.event_name != 'pull_request'$/m);
+  /^    if: github\.ref == 'refs\/heads\/main' && github\.event_name == 'workflow_dispatch'$/m);
+ assert.match(light,/^    environment: portfolio-production-gas$/m);
+ assert.match(light,/run: node scripts\/diagnose-backfill-status\.mjs/);
 }
 const issue507Workflow=fs.readFileSync(
  '.github/workflows/issue-507-ledger-worker-readonly.yml','utf8');
@@ -43,6 +44,16 @@ for(const weakened of [
  assert.throws(()=>assertIssue507ManualHistoricalScope(mutated),
   {name:'AssertionError'},'never auto-run deep history or allow a feature branch');
 }
+
+for(const event of ['push','pull_request','schedule','workflow_run']){
+ const mutated=issue507Workflow.replace('  workflow_dispatch:\n','  '+event+':\n  workflow_dispatch:\n');
+ assert.throws(()=>assertIssue507ManualHistoricalScope(mutated),{name:'AssertionError'});
+}
+const weakenedLight=issue507Workflow.replace(
+ /(status-only:\n    if: github\.ref == 'refs\/heads\/main' && github\.event_name) == 'workflow_dispatch'/,
+ "$1 != 'pull_request'");
+assert.notEqual(weakenedLight,issue507Workflow);
+assert.throws(()=>assertIssue507ManualHistoricalScope(weakenedLight),{name:'AssertionError'});
 
 const source=isolateGasBusinessLogic(fs.readFileSync('src/gas/apps_script.gs','utf8'));
 const name='_getTradeSnapshotWorkerTriggerAudit_';
@@ -209,6 +220,8 @@ assert.throws(()=>summarizeBackfillStatus(invalidPhase),
   /AUTOMATION_DIAG_BAD_LEDGER_WORKER_CHECKPOINT/);
 console.log('Issue #507 real GAS CLOCK trigger audit and fail-closed read-only schema: PASS');
 
+// Both retired automatic contract jobs remain mandatory offline tests.
+await testLedgerWorker();
 await testProcessAudit();
 const auditSource=fs.readFileSync('scripts/issue507-worker-execution-audit.mjs','utf8')
   .replace("'./deploy-gas.mjs'",JSON.stringify(new URL('./deploy-gas.mjs',import.meta.url).href));

@@ -4,9 +4,6 @@ name: Briefing optional source availability audit (read-only)
 # 2026-11-06 16:31 KST: one-shot read-only post-#976 source reason verification.
 # 2026-11-06 16:4x KST: confirm FRED published-session fallback post-#977 (read only).
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/nh-close-20261102-diagnostic-readonly.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,8 +15,7 @@ jobs:
     if: >-
       github.repository == 'cyyoung111-dev/portfolio' &&
       github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'push' && github.run_attempt == 1) ||
-       github.event_name == 'workflow_dispatch')
+      github.event_name == 'workflow_dispatch'
     environment: portfolio-production-gas
     runs-on: ubuntu-latest
     timeout-minutes: 6

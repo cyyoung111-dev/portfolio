@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {existsSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
 import {assess9321ReadOnly,assert9321Dispatch,bind9321RuntimeRead,resolve9321Endpoint} from './gas-9321-release-readonly.mjs';
 import {assessGas9295ReleaseState} from './issue734-gas9295-release-readonly.mjs';
 const repo='cyyoung111-dev/portfolio';
@@ -6,6 +8,10 @@ const dispatch={GITHUB_REPOSITORY:repo,GITHUB_REF:'refs/heads/main',
  GITHUB_WORKFLOW_REF:repo+'/.github/workflows/gas-9321-release-readonly.yml@refs/heads/main',
  GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_RUN_ATTEMPT:'1',GAS_PREFLIGHT_OPERATION:'read-only'};
 let cases=0;
+assert.equal(existsSync('.github/workflows/gas-9321-release-readonly.yml'),false);
+const retired=spawnSync(process.execPath,['scripts/gas-9321-release-readonly.mjs'],{encoding:'utf8'});
+assert.equal(retired.status,2);
+assert.equal(retired.stderr.trim(),'RETIRED_LEGACY_RELEASE_PREFLIGHT');cases++;
 assert.doesNotThrow(()=>assert9321Dispatch(dispatch));cases++;
 for(const [key,value] of Object.entries({GITHUB_REPOSITORY:'other/repo',GITHUB_REF:'refs/heads/other',
  GITHUB_WORKFLOW_REF:'other',GITHUB_EVENT_NAME:'pull_request',GITHUB_RUN_ATTEMPT:'2',GAS_PREFLIGHT_OPERATION:'publish'})){

@@ -11,7 +11,8 @@ export const COMBINED_PINS=Object.freeze({
  baseline:RECEIPT_RELEASE_PIN.rollbackBlob,
  price:'24fc3c83190fc3036bf881b2fb22eaba175d2b9a',
  receipt:RECEIPT_RELEASE_PIN.candidateBlob,
- receiptWeb:'09211693a4b58b73b8ebc36820842b1bff7560e1',
+ // Re-reviewed: only the operating-display status branch was inserted; receipt diagnostic region is byte-identical.
+ receiptWeb:'cb6bd01b01a6e08b25236d1e80caad6572a683c6',
 });
 const POST='function doPost(e) {',GET='function doGet(e) {',DISPATCH='function _dispatchPortfolioPost_(params) {';
 const MARKER="  if (!_issue507GateInside_) {\n    if (params.action === 'getNhAuthStatusProxy'";

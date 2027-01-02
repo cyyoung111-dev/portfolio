@@ -4,6 +4,34 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 const source=isolateGasBusinessLogic(fs.readFileSync('src/gas/apps_script.gs','utf8'));
+// Keep the nonpersist/zero-code contract after retiring the v9.237 and v9.244
+// one-time remote trigger installers. This is source-only, never an API call.
+const rawSource=fs.readFileSync('src/gas/apps_script.gs','utf8');
+function checkNonpersistTriggerContract(code){
+  const start=code.indexOf('function handleGetPricesCompat(codesParam, persist)');
+  const end=code.indexOf('function _latestDateFromPriceDates',start);
+  assert.ok(start>=0&&end>start,'getPrices source boundary');
+  const impl=code.slice(start,end);
+  const heal=impl.indexOf('_ensureDailyTriggersOncePerDay(todayStr)');
+  const parse=impl.indexOf("codesParam.split(',')");
+  assert.ok(heal>=0&&parse>heal,'trigger check precedes code parsing');
+  for(const gate of ['if (reqCodes.length > 0) {','if (persist) Object.keys(newItemsByDate)',
+    'if (persist) _updateTodaySnapshotSource(','if (persist && confirmedPersistDates.length)'])
+    assert.ok(impl.includes(gate),'nonpersist contract missing: '+gate);
+  assert.ok(code.includes("params.action === 'getPrices'      && params.codes"));
+  assert.ok(code.includes("'getPrices', 'dividend'"));
+}
+checkNonpersistTriggerContract(rawSource);
+const priceStart=rawSource.indexOf('function handleGetPricesCompat(codesParam, persist)');
+const priceEnd=rawSource.indexOf('function _latestDateFromPriceDates',priceStart);
+const priceBody=rawSource.slice(priceStart,priceEnd);
+for(const gate of ['if (reqCodes.length > 0) {','if (persist) Object.keys(newItemsByDate)',
+  'if (persist) _updateTodaySnapshotSource(','if (persist && confirmedPersistDates.length)']){
+  const altered=rawSource.slice(0,priceStart)+priceBody.replace(gate,'/* removed guard */')+rawSource.slice(priceEnd);
+  assert.notEqual(altered,rawSource);
+  assert.throws(()=>checkNonpersistTriggerContract(altered),/nonpersist contract missing/);
+}
+
 function extract(name){
   const start=source.indexOf('function '+name+'(');
   assert.ok(start>=0,'production function missing: '+name);

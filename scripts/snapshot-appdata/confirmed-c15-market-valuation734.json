@@ -1,0 +1,115 @@
+{
+  "baseCommit": "b97c4894c9e703690beb45138159ca06005f9523",
+  "installed": false,
+  "scope": "C15_VERIFIED_PREDECESSOR_CLOSE_AND_MARKET_POINT_VALUATION",
+  "declarations": [
+    {
+      "name": "_confirmedInputGasPort_",
+      "source": "confirmed-input-authority.gs.txt",
+      "before": "cab025c4ffe7e76b0c4c6d308e239b2b3afc4c644d118b6f9449e35c6e773a15",
+      "after": "028969f53bbabf08338b10034f45534b4a87da9a971366a93a8ff5b6303f5b48"
+    },
+    {
+      "name": "_readC15RetainedSourceGeneration734_",
+      "source": null,
+      "before": null,
+      "after": "8da8c09e25e25cd2ebbd5b7f883ec298fe36f15e478290d3974bdedf3c5b9379"
+    },
+    {
+      "name": "_readC15RetainedPredecessorClose734_",
+      "source": null,
+      "before": null,
+      "after": "be9e8002e756e071d060b03f9154f53ec8c0a0c2730282441553f6af917a578f"
+    },
+    {
+      "name": "_readJointRollingDomesticCoverage734_",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "f3a08c8fbbf1718aeb769cce7295b8823a09cb6ec8da03d4cfca6577e4fdc95d",
+      "after": "ddf89468a2fcddc90be29dc50ade67e074279ef103bdb7c3c4724353cb789999"
+    },
+    {
+      "name": "_c15SameDayMarketPolicy734_",
+      "source": null,
+      "before": null,
+      "after": "502ad89b1a182d4cbd9bb7842cf69694bde8d4141513a480791d4ca2a3352887"
+    },
+    {
+      "name": "_c15MarketPointProofSha734_",
+      "source": null,
+      "before": null,
+      "after": "adefbd1c19083cd2207a8dd30cedb242faffd5099931fc54570615cc88af9e4b"
+    },
+    {
+      "name": "_readC15MarketPointAnchor734_",
+      "source": null,
+      "before": null,
+      "after": "97076d74daa2e57daf2e9066fa16dbd8c13652f749597a16285f1a3d547f719c"
+    },
+    {
+      "name": "_prepareJointScheduledLiveCandidate734_",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "3349d18ee02ffde445f87691a34abef3b7467a74bd24baa28396c32ee3394455",
+      "after": "f63b851476b8bd041fcdcea2cffe23f76c979d5af647e4272ca41c56241e6b83"
+    },
+    {
+      "name": "_prepareJointYearEndCashCandidate734_",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "f17689b507d382650bdeee166e98b5a87415b5e81a02e288332e4c66059bc479",
+      "after": "fbead68a44f8d1f181a02b489ca404a4bb28c8fae768caf864f6b955e0596a8a"
+    },
+    {
+      "name": "_prepareJointScheduledCashCandidate734_",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "41047543e495bccb6d52b9c14cb8806718a5cc11ade53db24e527013d6eab0df",
+      "after": "20c6a3ef8fc7ac9dfb13616372ac4e84fcf4d6d8371b0c259161392a6ff373be"
+    },
+    {
+      "name": "_jointOutstandingCashDates734_",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "72c6c2dc8d3ebce39e55f960be2d93408be53484a4db2ecd3ee7e2a41a3ca60f",
+      "after": "2be9d484072c649edeb89dc9c75437373d45cda2756616a386aaa19ce5924725"
+    },
+    {
+      "name": "_selectJointRollingDueDate734_",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "081db7fd1127e43e355b4133ae5d5b39da079a2f6f386fd543a38ce5f7c25041",
+      "after": "d150b57d7bf91f090181f2231274264dcf94818bfbe3492dbecfbaa3cea797f3"
+    },
+    {
+      "name": "_ownerExecuteJointScheduledCashGas734_",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "c2c69706756cf1bd827f320601b73823e096bfc83c6f2542a26887b2af76e3e7",
+      "after": "632834f34cd7f1d49193f04676a36d2fb5da16a3183109637fdd281a27c204bf"
+    },
+    {
+      "name": "_readJointRollingWindow734_",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "2a4f0afa1afd4bc6ff71a3cb3fe3ca27de0cea103dd36a9ceea43e39b791bc83",
+      "after": "ac4f3901271807307511155d98ffcadf941551f3bce595496d0eb28314e55a42"
+    },
+    {
+      "name": "_verifyJointCashRecord734_",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "61812564325efeda38149730e51701f5e3104f3b3df82e51551e4d5b4356ba8f",
+      "after": "931bc30aa0485e47b2b456bb1be1612c2e2d46bd80fb6472c0642bbf7a90abd6"
+    },
+    {
+      "name": "_rollingPublicationConsumerSha734_",
+      "source": "confirmed-source-publication.gs.txt",
+      "before": "3e976ba2b46f02561d1731d15a5326d7c4be072cefa65cdd0f6a9fa748655a2b",
+      "after": "0572bfee0cb8cee0e28a2aaa7340f7944e6285b64c49344dcad424ef424e304d"
+    },
+    {
+      "name": "_verifyJointCashBackupCloseout734_",
+      "source": "confirmed-portable-backup.gs.txt",
+      "before": "0a4fc0ffd055bee9b5e664f623db1ba6e8787e98c7a8607a3c898190096f6cd2",
+      "after": "dcb3a2449f5d53e879dfe99347902bc5b33da365462cebde06419fe8b83b2e4d"
+    },
+    {
+      "name": "_openConfirmedPortableEvidence734_",
+      "source": "confirmed-portable-backup.gs.txt",
+      "before": "96517167c874a5c8ac51c947bbb3e92157b4f1fc69874cf58d1e1d690efce2d5",
+      "after": "374c2ca5402dc79422cfc28ac0fae0995f6655bfabccb249af229b801f8fc1b7"
+    }
+  ]
+}

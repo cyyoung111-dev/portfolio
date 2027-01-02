@@ -1,0 +1,247 @@
+// C4.4 inactive candidate: versioned common obligation index. No trigger,
+// GAS deployment, provider credential, live Writer, or financial calculator
+// is created here. Every actual I/O port must be independently authorized.
+function _makeC44State734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b),
+  hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),day=_makeConfirmedCanonicalDayValidator_(),
+  ok=(v,k)=>{if(!v)throw Error('C44_'+k);},max=Number.MAX_SAFE_INTEGER,
+  num=x=>Number.isSafeInteger(x)&&x>=0,streams=['work','routes','raw','finance','backup','display'];
+ ok(cfg?.scope==='C44_ISOLATED734'&&/^candidate_[A-Za-z0-9_-]{12,60}$/.test(cfg.epoch)&&
+  ['hash','bytes','now','readRoot','casRoot','verifyScope','verifySeed','ensurePage','readPage','verifyPlan','verifyReuse',
+   'verifyQuery','query','readCapture','saveCapture','verifyCapture','verifyAbsent','verifyFinance','verifyBackup'].every(k=>typeof io[k]==='function'),'PORT');
+ const time=io.now;
+ function ref(r,k){return r&&r.kind===k&&hex(r.sha)&&typeof r.id==='string'&&r.id.length>=1&&r.id.length<=180&&num(r.due);}
+ function seal(x){const z={...x,checksum:h(x)};ok(io.bytes(c(z))<=3000,'GATE_CAPACITY');return z;}
+ function valid(z){
+  if(!z||z.schema!=='C44_ROOT_V1'||z.epoch!==cfg.epoch||!hex(z.policySha)||!num(z.policyUntil)||!num(z.revision)||
+   !z.refs||Object.keys(z.refs).length!==streams.length||!streams.every(k=>ref(z.refs[k],k))||!hex(z.checksum))return false;
+  const {checksum,...b}=z;return h(b)===checksum&&z.nextDue===Math.min(...streams.map(k=>z.refs[k].due))&&io.bytes(c(z))<=3000;
+ }
+ function root(){const z=io.readRoot();ok(valid(z),'ROOT');return z;}
+ function page(r,k){
+  ok(ref(r,k),'REF');const text=io.readPage(r);ok(typeof text==='string'&&io.hash(text)===r.sha,'PAGE_HASH');
+  const e=JSON.parse(text);ok(e.epoch===cfg.epoch&&e.kind===k&&c(e)===text&&e.body?.nextDue===r.due,'PAGE_IDENTITY');return e.body;
+ }
+ function put(k,body,g,op){
+  ok(num(body?.nextDue),'DUE');const text=c({epoch:cfg.epoch,kind:k,body}),sha=io.hash(text);
+  ok(io.bytes(text)<=2000000,'PAGE_CAPACITY');const r=io.ensurePage({kind:k,sha,due:body.nextDue},text,g,op);
+  ok(r?.verified===true&&r.text===text&&ref(r.ref,k)&&r.ref.sha===sha&&r.ref.due===body.nextDue,'PAGE_READBACK');return r.ref;
+ }
+ function request(op,z,context){return {scope:cfg.scope,operation:op,epoch:cfg.epoch,policySha:z.policySha,revision:z.revision,context};}
+ function scope(g,op,z,context){return z.policyUntil>time()&&io.verifyScope(g,request(op,z,context),time())===true;}
+ // One small CAS; independent domain writes can rebase without repeating
+ // provider I/O provided every declared dependency is unchanged.
+ function transact(g,op,before,dependencies,changes,context){
+  ok(valid(before)&&Array.isArray(dependencies)&&dependencies.every(k=>streams.includes(k))&&
+   Object.keys(changes).length&&Object.keys(changes).every(k=>dependencies.includes(k)&&ref(changes[k],k)),'TRANSACTION');
+  const current=root();
+  if(!scope(g,op,current,context)||current.policySha!==before.policySha)return {status:'AUTHORITY_HELD'};
+  if(!dependencies.every(k=>same(before.refs[k],current.refs[k])))return {status:'RECONCILE'};
+  const refs={...current.refs,...changes};if(same(refs,current.refs))return {status:'NO_CHANGE',root:current};
+  const next=seal({schema:current.schema,epoch:current.epoch,revision:current.revision+1,policySha:current.policySha,policyUntil:current.policyUntil,refs,nextDue:Math.min(...streams.map(k=>refs[k].due))});
+  let accepted=false;
+  try{accepted=io.casRoot(current,next,g,request(op,current,context))===true;}catch(_){}
+  const actual=root();
+  if(same(actual,next)||actual.policySha===next.policySha&&Object.keys(changes).every(k=>same(actual.refs[k],next.refs[k])))return {status:accepted?'COMMITTED':'READ_BACK',root:actual};
+  return {status:'RECONCILE'};
+ }
+ function initialize(g,seed){
+  ok(io.readRoot()===null&&seed&&hex(seed.policySha)&&num(seed.policyUntil)&&seed.policyUntil>time()&&io.verifySeed(seed,g)===true,'SEED');
+  const start={work:{nextDue:max,active:[],months:[]},routes:{nextDue:max,holds:[]},raw:{nextDue:max,months:[]},
+   finance:{nextDue:max,head:seed.financeHead,receipt:seed.financeReceipt},backup:{nextDue:max,through:seed.backupHead,receipt:seed.backupReceipt},
+   display:{nextDue:max,ref:seed.displayRef}};
+  const refs={},op=request('INITIALIZE',{policySha:seed.policySha,revision:0},{seedSha:h(seed)});for(const k of streams)refs[k]=put(k,start[k],g,op);
+  const z=seal({schema:'C44_ROOT_V1',epoch:cfg.epoch,revision:0,policySha:seed.policySha,policyUntil:seed.policyUntil,refs,nextDue:max});
+  ok(io.casRoot(null,z,g,request('INITIALIZE',z,{seedSha:h(seed)}))===true||same(io.readRoot(),z),'SEED_CAS');ok(same(root(),z),'SEED_READBACK');return z;
+ }
+ function key(s){return h([cfg.epoch,s.asset,s.source,s.sourceDate,s.contractSha,s.calendarSha]);}
+ function routeKey(s){return h([cfg.epoch,s.source,s.contractSha,s.route]);}
+ function routeUntil(routes,s){return routes.holds.find(x=>x.key===routeKey(s))?.until??0;}
+ function dateDue(x,routes){
+  if(x.state==='CONFIRMED')return max;
+  if(x.items.every(i=>i.state==='VERIFIED'||i.state==='CARRY'))return x.financeDue??0;
+  return Math.min(max,...x.items.filter(i=>i.state!=='VERIFIED'&&i.state!=='CARRY').map(i=>Math.max(i.nextDue,i.state==='ATTEMPT'?0:routeUntil(routes,i.spec))));
+ }
+ function summary(x,r){
+  const tasks=new Map();let pendingCapture=max;
+  for(const i of x.items){
+   if(i.state==='ATTEMPT'){pendingCapture=Math.min(pendingCapture,i.nextDue);continue;}
+   if(i.state!=='MISSING')continue;
+   const k=routeKey(i.spec);tasks.set(k,Math.min(tasks.get(k)??max,i.nextDue));
+  }
+  return {date:x.date,ref:r,routeDue:[...tasks.entries()],captureDue:pendingCapture,
+   financeDue:x.items.every(i=>['VERIFIED','CARRY'].includes(i.state))?x.financeDue:max};
+ }
+ function sourceDue(v,routes){
+  return Math.min(v.captureDue,...v.routeDue.map(([k,t])=>Math.max(t,routes.holds.find(x=>x.key===k)?.until??0)));
+ }
+ function workIndex(w,dateRef,x,routes){
+  const active=w.active.filter(v=>v.date!==x.date);
+  if(x.state!=='CONFIRMED')active.push(summary(x,dateRef));
+  active.sort((a,b)=>a.date.localeCompare(b.date));ok(active.length<=128,'ACTIVE_CAPACITY');
+  // One shared route change updates only this small active summary, not
+  // all date pages. Only the chronological first financial day may be due.
+  return {...w,active,nextDue:Math.min(max,active[0]?.financeDue??max,...active.map(v=>sourceDue(v,routes)))};
+ }
+ function dateFrom(w,d){const r=w.active.find(x=>x.date===d)?.ref;return r?{r,data:page(r,'date')}:null;}
+ function monthRef(xs,m,kind){const x=xs.find(x=>x.month===m);return x?page(x.ref,kind):null;}
+ function monthPut(xs,m,r){
+  const out=xs.filter(x=>x.month!==m).concat({month:m,ref:r}).sort((a,b)=>a.month.localeCompare(b.month));
+  ok(out.length<=2400,'MONTH_INDEX_CAPACITY');return out;
+ }
+ function putDate(w,x,routes,write){
+  const data={...x,nextDue:dateDue(x,routes)},r=write('date',data);return {r,work:workIndex(w,r,x,routes)};
+ }
+ function register(g,p){
+  const z=root(),ctx={date:p?.date,planSha:p?.planSha};
+  if(!scope(g,'PLAN',z,ctx))return {status:'AUTHORITY_HELD'};
+  const w=page(z.refs.work,'work'),routes=page(z.refs.routes,'routes'),prior=dateFrom(w,p.date);
+  ok(day(p.date)&&hex(p.planSha)&&hex(p.inputStamp)&&num(p.revision)&&Array.isArray(p.specs)&&p.specs.length<=128&&
+   io.verifyPlan(p,prior?.data??null,g,z)===true,'PLAN');
+  if(prior&&prior.data.planSha===p.planSha)return {status:'NO_CHANGE'};
+  if(prior)ok(p.revision>prior.data.revision&&p.supersedes===prior.data.planSha&&prior.data.items.every(i=>i.state!=='ATTEMPT'),'SUPERSESSION');
+  const month=p.date.slice(0,7),closed=monthRef(w.months,month,'month');
+  ok(!closed?.closed?.some(x=>x.date===p.date),'ALREADY_CONFIRMED');
+  const keys=new Set(),items=[];
+  for(const s of p.specs){
+   ok(s.date===p.date&&typeof s.asset==='string'&&typeof s.source==='string'&&typeof s.route==='string'&&day(s.sourceDate)&&
+    hex(s.contractSha)&&hex(s.calendarSha)&&num(s.firstDue)&&num(s.earliest??s.firstDue)&&(s.earliest??s.firstDue)<=s.firstDue&&
+    num(s.retryMs)&&s.retryMs>0&&['OPEN','CLOSED'].includes(s.session),'SPEC');
+   const id=key(s);ok(!keys.has(id),'DUPLICATE');keys.add(id);
+   const old=prior?.data.items.find(x=>x.key===id);
+   if(s.session==='CLOSED'){ok(s.sourceDate<=p.date&&io.verifyReuse(s,s.carry,g,z)===true,'CARRY');items.push({key:id,spec:s,state:'CARRY',nextDue:max,proof:s.carry});}
+   else {
+    ok(s.sourceDate===p.date,'EXACT_DAY');
+    const reuse=old?.state==='VERIFIED'&&old.observedAt>=(s.earliest??s.firstDue)&&io.verifyReuse(s,old.receipt,g,z)===true;
+    items.push(reuse?{...old,spec:s}:{key:id,spec:s,state:'MISSING',nextDue:s.firstDue,attemptNo:0});
+   }
+  }
+  const x={date:p.date,month,revision:p.revision,planSha:p.planSha,inputStamp:p.inputStamp,previous:prior?.r??null,state:'PENDING',items,financeDue:p.financeDue??0};
+  const write=(k,b)=>put(k,b,g,request('PLAN',z,ctx)),out=putDate(w,x,routes,write);
+  return transact(g,'PLAN',z,['work','routes'],{work:write('work',out.work)},ctx);
+ }
+ function get(z,d,id){const w=page(z.refs.work,'work'),x=dateFrom(w,d),i=x?.data.items.find(v=>v.key===id);ok(x&&i,'OBLIGATION');return {w,x:x.data,i};}
+ function replaceItem(x,i){return {...x,items:x.items.map(v=>v.key===i.key?i:v)};}
+ function sourceUpdate(g,z,d,id,f,context){
+  if(!scope(g,'SOURCE',z,context))return {status:'AUTHORITY_HELD'};
+  const write=(k,b)=>put(k,b,g,request('SOURCE',z,context));
+  const {w,x,i}=get(z,d,id),routes=page(z.refs.routes,'routes'),q=f(i,routes,x);
+  if(q.status)return q;
+  const newRoutes=q.routes??routes,out=putDate(w,replaceItem(x,q.item),newRoutes,write);
+  const changed={work:write('work',out.work)};
+  if(q.routes)changed.routes=write('routes',q.routes);
+  return transact(g,'SOURCE',z,['work','routes'],changed,context);
+ }
+ function due(g,limit=32){
+  const z=root(),n=time();if(!scope(g,'SOURCE_SCAN',z,{})||z.refs.work.due>n)return [];
+  ok(Number.isSafeInteger(limit)&&limit>0&&limit<=32,'LIMIT');
+  const w=page(z.refs.work,'work'),routes=page(z.refs.routes,'routes'),out=[];
+  for(const v of w.active.filter(v=>sourceDue(v,routes)<=n)){
+   const x=page(v.ref,'date');
+   for(const i of x.items)if(['MISSING','ATTEMPT'].includes(i.state)&&Math.max(i.nextDue,i.state==='ATTEMPT'?0:routeUntil(routes,i.spec))<=n&&scope(g,'SOURCE',z,{date:x.date,key:i.key,planSha:x.planSha}))out.push({date:x.date,key:i.key,nextDue:i.nextDue});
+  }
+  return out.sort((a,b)=>a.nextDue-b.nextDue||a.date.localeCompare(b.date)||a.key.localeCompare(b.key)).slice(0,limit);
+ }
+ function runSource(g,d,id,budgetEnd){
+  let z=root();if(!scope(g,'SOURCE_SCAN',z,{}))return {status:'AUTHORITY_HELD'};
+  let {x,i}=get(z,d,id),ctx={date:d,key:id,planSha:x.planSha},s=i.spec,n=time();
+  if(!scope(g,'SOURCE',z,ctx))return {status:'AUTHORITY_HELD'};
+  const routes=page(z.refs.routes,'routes');
+  if(i.state==='VERIFIED'||i.state==='CARRY')return {status:'NO_CHANGE'};
+  if((i.state==='MISSING'&&routeUntil(routes,s)>n)||i.nextDue>n)return {status:'WAIT'};
+  let attempt=i.attempt;
+  if(i.state==='MISSING'){
+   if(io.verifyQuery(s,g,z)!==true){
+    // No automatic probe of an unreviewed source route. Preserve the exact
+    // obligation and persist a common contract hold once, not per date.
+    const held=sourceUpdate(g,z,d,id,(v,r)=>{
+     const next={nextDue:max,holds:r.holds.filter(y=>y.key!==routeKey(s)).concat({key:routeKey(s),until:max,reason:'CONTRACT_HELD'})};
+     ok(next.holds.length<=128,'ROUTES_CAPACITY');return {item:v,routes:next};
+    },ctx);
+    return {status:'CONTRACT_HELD',checkpoint:held.status};
+   }
+   const end=Math.min(budgetEnd,z.policyUntil,n+350000);
+   if(!num(budgetEnd)||!num(end)||end-n<=10000)return {status:'BUDGET'};
+   attempt={id:h([cfg.epoch,id,(i.attemptNo??0)+1]),expires:end,number:(i.attemptNo??0)+1};
+   const claim=sourceUpdate(g,z,d,id,v=>({item:{...v,state:'ATTEMPT',attempt,attemptNo:attempt.number,nextDue:attempt.expires}}),ctx);
+   if(!['COMMITTED','READ_BACK'].includes(claim.status))return claim;
+   // If ACK was lost, never issue another provider request for that attempt.
+   if(claim.status==='COMMITTED'){
+    const current=root();
+    if(!scope(g,'SOURCE',current,ctx)||io.verifyQuery(s,g,current)!==true||time()>=attempt.expires-10000)return {status:'WAIT'};
+    let res;try{res=io.query(s,attempt,g,attempt.expires-10000);}catch(_){return {status:'CAPTURE_UNKNOWN'};}
+    if(res?.status===200){
+     const live=root();if(time()>=attempt.expires||!scope(g,'SOURCE',live,ctx))return {status:'CAPTURE_UNKNOWN'};
+     // saveCapture implements deterministic attempt locator, content-addressed
+     // RAW in s.sourceDate month, and verify-before-ack; no live Writer.
+     try{io.saveCapture(attempt,s,res,g);}catch(_){}
+    }else{
+     const denied=[401,403].includes(res?.status),until=denied?max:Math.max(time()+s.retryMs,num(res?.retryAfter)?res.retryAfter:0);
+     const shared=denied||res?.status===429||res?.transportFailure===true;
+     return sourceUpdate(g,root(),d,id,(v,r)=>{ok(v.attempt?.id===attempt.id,'ATTEMPT');
+      const nextRoutes=shared?{nextDue:max,holds:r.holds.filter(y=>y.key!==routeKey(s)).concat({key:routeKey(s),until}).filter(y=>y.until>time())}:null;
+      if(nextRoutes)ok(nextRoutes.holds.length<=128,'ROUTES_CAPACITY');
+      return {item:{...v,state:'MISSING',attempt:null,nextDue:until},...(nextRoutes?{routes:nextRoutes}:{})};
+     },ctx);
+    }
+   }
+  }
+  z=root();({x,i}=get(z,d,id));attempt=i.attempt;
+  ok(attempt&&i.state==='ATTEMPT','ATTEMPT');
+  if(!scope(g,'SOURCE',z,ctx))return {status:'AUTHORITY_HELD'};
+  const capture=io.readCapture(attempt,s,g);
+  if(!capture||capture.status!=='FOUND'){
+   if(time()<attempt.expires||io.verifyAbsent(attempt,s,capture,g,z)!==true)return {status:'CAPTURE_WAIT'};
+   return sourceUpdate(g,z,d,id,v=>({item:{...v,state:'MISSING',attempt:null,nextDue:time()+s.retryMs}}),ctx);
+  }
+  const v=io.verifyCapture(capture,attempt,s,g,z);
+  ok(v?.verified===true&&v.key===id&&v.sourceDate===s.sourceDate&&v.attemptId===attempt.id&&hex(v.rawSha)&&
+   ref(v.rawRef,'rawBlob')&&v.rawRef.sha===v.rawSha&&ref(v.receipt,'receipt')&&num(v.observedAt)&&v.observedAt>=(s.earliest??s.firstDue)&&v.observedAt<=attempt.expires&&v.observedAt<=time(),'CAPTURE');
+  const write=(k,b)=>put(k,b,g,request('SOURCE',z,ctx));
+  const work=page(z.refs.work,'work'),rts=page(z.refs.routes,'routes'),raw=page(z.refs.raw,'raw'),m=s.sourceDate.slice(0,7),
+   old=monthRef(raw.months,m,'rawMonth')??{month:m,nextDue:max,rawBuckets:{},receiptBuckets:{}};
+  // Sparse monthly hash buckets; never scan or rewrite accumulated raw bytes.
+  const rb=v.rawSha.slice(0,2),eb=id.slice(0,2);
+  const raws=old.rawBuckets[rb]?page(old.rawBuckets[rb],'rawBucket'):{nextDue:max,refs:[]};
+  const receipts=old.receiptBuckets[eb]?page(old.receiptBuckets[eb],'receiptBucket'):{nextDue:max,refs:[]};
+  const hit=raws.refs.find(r=>r.sha===v.rawSha);if(hit)ok(same(hit,v.rawRef),'RAW_IDENTITY');
+  const seen=receipts.refs.find(r=>r.key===id);if(seen)ok(same(seen.ref,v.receipt),'RECEIPT_CONFLICT');
+  const rm={...old,rawBuckets:{...old.rawBuckets,[rb]:hit?old.rawBuckets[rb]:write('rawBucket',{...raws,refs:raws.refs.concat(v.rawRef)})},
+   receiptBuckets:{...old.receiptBuckets,[eb]:seen?old.receiptBuckets[eb]:write('receiptBucket',{...receipts,refs:receipts.refs.concat({key:id,ref:v.receipt})})}};
+  const rmRef=write('rawMonth',rm),out=putDate(work,replaceItem(x,{...i,state:'VERIFIED',receipt:v.receipt,observedAt:v.observedAt,nextDue:max}),rts,write);
+  const rawRef=write('raw',{...raw,months:monthPut(raw.months,m,rmRef)});
+  return transact(g,'SOURCE',z,['work','routes','raw'],{work:write('work',out.work),raw:rawRef},ctx);
+ }
+ function commitFinance(g,proof){
+  const z=root(),ctx={date:proof?.date,planSha:proof?.planSha,workId:proof?.workId};
+  if(!scope(g,'FINANCE',z,ctx))return {status:'AUTHORITY_HELD'};
+  ok(day(proof?.date)&&hex(proof?.workId),'FINANCE_REQUEST');
+  const w=page(z.refs.work,'work'),head=w.active[0];
+  if(!head||head.date!==proof.date){
+   const m=monthRef(w.months,proof.date.slice(0,7),'month'),old=m?.closed?.find(x=>x.date===proof.date);
+   if(old){ok(old.workId===proof.workId,'FINANCE_REPLAY_REQUIRED');return {status:'READ_BACK_EXISTING'};}
+   return {status:'WAIT'};
+  }
+  const x=page(head.ref,'date');
+  if(x.financeDue>time()||x.items.some(i=>!['VERIFIED','CARRY'].includes(i.state)))return {status:'WAIT'};
+  const f=page(z.refs.finance,'finance');
+  ok(proof&&proof.date===x.date&&proof.planSha===x.planSha&&proof.inputStamp===x.inputStamp&&hex(proof.workId)&&
+   same(proof.previous,f.head)&&io.verifyFinance(proof,x,g,z)===true&&ref(proof.head,'monthCommit')&&ref(proof.display,'displayView'),'FINANCE_PROOF');
+  const write=(k,b)=>put(k,b,g,request('FINANCE',z,ctx));
+  const rows=page(z.refs.routes,'routes'),closed=putDate(w,{...x,state:'CONFIRMED'},rows,write),m=x.month,
+   month=monthRef(w.months,m,'month')??{month:m,nextDue:max,closed:[]};
+  ok(!month.closed.some(v=>v.date===x.date),'DUPLICATE_DATE');
+  const wh=write('work',{...closed.work,months:monthPut(w.months,m,write('month',{...month,closed:month.closed.concat({date:x.date,ref:closed.r,workId:proof.workId})}))});
+  const finance=write('finance',{nextDue:max,head:proof.head,receipt:proof.workId}),display=write('display',{nextDue:max,ref:proof.display});
+  return transact(g,'FINANCE',z,['work','finance','display','raw'],{work:wh,finance,display},ctx);
+ }
+ function commitBackup(g,p){
+  const z=root(),ctx={target:p?.target};if(!scope(g,'BACKUP',z,ctx))return {status:'AUTHORITY_HELD'};
+  const b=page(z.refs.backup,'backup');
+  if(same(b.through,p?.target)&&same(b.receipt,p?.receipt))return {status:'NO_CHANGE'};
+  ok(p&&io.verifyBackup(p,b,g,z)===true,'BACKUP_PROOF');
+  return transact(g,'BACKUP',z,['backup'],{backup:put('backup',{nextDue:p.nextDue,through:p.target,receipt:p.receipt},g,request('BACKUP',z,ctx))},ctx);
+ }
+ function gate(g){const z=root();if(!scope(g,'GATE',z,{}))return {status:'AUTHORITY_HELD'};return {status:z.nextDue>time()?'IDLE':'DUE',revision:z.revision,nextDue:z.nextDue};}
+ return {initialize,register,due,runSource,commitFinance,commitBackup,gate,key,root};
+}

@@ -1,0 +1,1043 @@
+// Candidate only; select three declarations after separate approved rebind.
+function _confirmedC15Index734_(plan,proof,now,hash){
+ const c=_confirmedInputCanonical_,fail=()=>{throw Error('C15_WORK_UNVERIFIED');};
+ const day=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),int=Number.isSafeInteger;
+ if(!int(now)||!proof||proof.complete!==true||!hex(proof.policySha)||!hex(proof.sourceSha)||!hex(proof.shardsSha)||
+    !int(proof.auditAt)||proof.auditAt<=now||!Array.isArray(proof.tasks)||proof.tasks.length>490||
+    !int(proof.revision)||proof.revision<1||proof.uncertain!==false)fail();
+ const dates=new Map(),dateTasks=new Map(),dueSources=new Map(),maintenance=[],maintenanceHeld=[],maintenanceMissed=[],seen=new Set(),targets=new Set();
+ const source=t=>t?.fullRole===false&&hex(t.windowSha)&&hex(t.obligationSha)&&
+   (t.route==='C_FX_DATE'||t.route==='C_MARKET_DATE'&&['NAV','CLOSE'].includes(t.sourceKind));
+ const joint=t=>t?.route==='C_JOINT_DATE'&&t.fullRole===false&&hex(t.windowSha)&&hex(t.obligationSha);
+ const due=r=>r[0]<=now&&r[1]>now;
+ // A direct evaluation is not an alternative to a pending exact-date joint
+ // transaction. The joint route itself owns publish, PERSISTED recovery
+ // and terminal evaluation/readback; an independent direct calculation can
+ // only follow the verified joint result. Do not tie separate dates or
+ // non-joint mutation/history obligations to this prerequisite.
+ const pendingJoint=proof.tasks.filter(t=>joint(t)&&t.state!=='READBACK_VERIFIED');
+ const jointKeys=new Set(pendingJoint.map(t=>c([t.date,t.runDay,t.planSha])));
+ // A joint may explicitly yield before writing because an earlier reviewed
+ // impact is still pending. Only that exact unchanged no-entry witness may
+ // admit a direct evaluation attempt. The real entry still verifies its
+ // exact target and cannot write if nothing is ready. This prevents a
+ // dependency deadlock without manufacturing completion or new authority.
+ let priorImpactKey=null;
+ if(proof.priorImpactWait!==undefined){
+  const w=proof.priorImpactWait;
+  if(!w||w.reason!=='JOINT_CASH_WAIT_PREVIOUS_IMPACT'||!hex(w.windowSha)||
+      pendingJoint.filter(t=>t.windowSha===w.windowSha&&t.date===w.date&&t.runDay===w.runDay&&t.planSha===w.planSha).length!==1)
+   fail();
+  priorImpactKey=c([w.date,w.runDay,w.planSha]);
+ }
+ const blockedEvaluation=t=>proof.separateMaintenance===true&&
+  t.route==='C_EVALUATE_DATE'&&t.fullRole===false&&hex(t.windowSha)&&hex(t.obligationSha)&&
+  jointKeys.has(c([t.date,t.runDay,t.planSha]))&&priorImpactKey!==c([t.date,t.runDay,t.planSha]);
+ for(const t of proof.tasks){
+  const n=plan.lanes.indexOf(t.lane);
+  if(n<0||!day(t.date)||!day(t.runDay)||t.date>t.runDay||!hex(t.planSha)||!hex(t.jobSha)||
+     ![t.earliest,t.deadline,t.expiresAt,t.costMs].every(int)||t.costMs<1||
+     t.earliest>=t.deadline||t.deadline>t.expiresAt||t.authorized!==true||
+     !['DUE','WAITING','STALE','MISSING','READBACK_VERIFIED'].includes(t.state))fail();
+  const k=hash(c([t.date,t.lane,t.planSha,t.jobSha,proof.sourceSha]));
+  targets.add(t.date);if(seen.has(k)||targets.size>70)fail();seen.add(k);
+  if(t.state==='READBACK_VERIFIED'){
+   if(!hex(t.receiptSha)||t.receiptDate!==t.date||t.receiptSourceSha!==proof.sourceSha)fail();
+   continue;
+  }
+  const base=Date.parse(t.runDay+'T00:00:00+09:00');
+  // Earliest historical recovery may span midnight. Seal work may begin
+  // at midnight; never infer an authorized date from the dispatch clock.
+  const start={runPendingTradeSnapshotRebuild:0,runDailyPortfolioClose1900:1140,
+   runPortfolioMorningKrxBackfill0845:525,runPortfolioCloseWatchdog2030:1230,runPortfolioCloseBackfill2210:1330,
+   runPortfolioHistoricalBackfill2240:1390,runPortfolioHistoricalBackfill0010:0}[t.lane],limit=t.lane==='runPortfolioHistoricalBackfill0010'?30:1440;
+  // The historical clock is a fallback only. Early work requires both
+  // an immutable reviewed window and a live provider check on dispatch.
+  const early=t.earliest<base+start*60000;
+  // Prior-date NAV collection is source-only and may have its own reviewed
+  // early recovery window. A normal same-day or unbound slot still requires
+  // the existing verified-release path. No runtime window is moved.
+  const earlyNavRecovery=early&&t.route==='C_MARKET_DATE'&&t.lane==='runPortfolioMorningKrxBackfill0845'&&
+    t.sourceKind==='NAV'&&t.earlyRecovery734===true&&t.fullRole===false&&t.date<t.runDay&&
+    t.earliest>=base+360*60000&&hex(t.windowSha)&&hex(t.obligationSha)&&Array.isArray(t.navCodes)&&
+    t.navCodes.length>0&&t.navCodes.length<=2&&new Set(t.navCodes).size===t.navCodes.length&&t.navCodes.every(c=>['F00001','F00002'].includes(c));
+  if(early&&!earlyNavRecovery&&(!hex(t.windowSha)||!hex(t.releaseSha)||
+     !({runDailyPortfolioClose1900:'EARLY_CLOSE',runPortfolioMorningKrxBackfill0845:'EARLY_NAV',
+       runPortfolioCloseBackfill2210:'EARLY_KMB'})[t.lane]||
+     t.route!==({runDailyPortfolioClose1900:'EARLY_CLOSE',runPortfolioMorningKrxBackfill0845:'EARLY_NAV',
+       runPortfolioCloseBackfill2210:'EARLY_KMB'})[t.lane]))fail();
+  if(!int(start)||t.earliest<base||t.deadline>base+limit*60000||
+     t.earliest+t.costMs>=t.deadline)fail();
+  // A known returned C deferral is still an outstanding obligation, but
+  // its next eligible attempt does not monopolize other dates/tasks.
+  // Never mutate the reviewed earliest/deadline or authorization.
+  if(t.c15RetryAt!==undefined&&(!t.route?.startsWith('C_')||!int(t.c15RetryAt)||
+     t.c15RetryAt<t.earliest||t.c15RetryAt>t.deadline))fail();
+  const row=[Math.max(t.earliest,t.c15RetryAt??t.earliest),t.deadline,n,t.date,k];
+  if(proof.separateMaintenance===true&&_confirmedC15Nonfinancial734_(t)){
+   // An expired, unverified maintenance duty is reported, not accepted as
+   // complete. It cannot stop an independent exact-date financial obligation.
+   if(t.c15MaintenanceStatus==='VERIFIED')continue;
+   if(t.deadline<=now){maintenanceMissed.push(row);continue;}
+   if(t.c15MaintenanceStatus==='CLAIMED'||t.c15MaintenanceStatus==='DEFERRED'||t.c15MaintenanceStatus==='INVALID'){
+    maintenanceHeld.push(row);continue;
+   }
+   maintenance.push(row);continue;
+  }
+  // Keep validating every approved window above, including a blocked
+  // evaluation. Its immutable task remains committed by tasksSha, not ACKed
+  // or marked complete. Only the runnable frontier omits this duplicate
+  // attempt while the same date/plan's joint obligation remains outstanding.
+  if(blockedEvaluation(t))continue;
+  const old=dates.get(t.date);
+  const earlier=(x,y)=>!y||x[0]<y[0]||x[0]===y[0]&&x[1]<y[1];
+  if(earlier(row,old)){dates.set(t.date,row);dateTasks.set(t.date,t);}
+  if(source(t)&&due(row)&&earlier(row,dueSources.get(t.date)))dueSources.set(t.date,row);
+ }
+ // Only replace the ordinary earliest joint row with an already due exact
+ // prerequisite. Never bypass a missed window or invent a future slot.
+ for(const [date,row] of dates)if(joint(dateTasks.get(date))&&due(row)&&dueSources.has(date))
+  dates.set(date,dueSources.get(date));
+
+ const rows=[...dates.values()].sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[3].localeCompare(b[3]));
+ // Constant-size summary commits the complete frontier, never a truncated queue.
+ return {revision:proof.revision,shardsSha:proof.shardsSha,policySha:proof.policySha,sourceSha:proof.sourceSha,
+  tasksSha:hash(c(proof.tasks)),frontierSha:hash(c(rows)),count:rows.length,next:rows[0]||null,auditAt:proof.auditAt,
+  ...(proof.separateMaintenance===true?{maintenanceNext:maintenance.sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[3].localeCompare(b[3]))[0]||null,
+   maintenanceCount:maintenance.length,maintenanceHeld:maintenanceHeld.length,maintenanceMissed:maintenanceMissed.length,
+   maintenanceSha:hash(c([maintenance,maintenanceHeld,maintenanceMissed]))}: {})};
+}
+
+function _makeConfirmedOperatingEntry_(runtime,cfg,io){
+ const fail=c=>{throw Error('CONFIRMED_ENTRY_'+c);};
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
+   !isNaN(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ const keys=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).sort().join(',')===k;
+ if(!cfg||typeof cfg.epoch!=='string'||!hex(cfg.release)||!cfg.identity||
+    !cfg.triggers||!runtime||!io||
+    ['readForDevice','runForDevice','runForHandler'].some(k=>typeof runtime[k]!=='function')||
+    ['withExecutionLease','readControl','resolveTarget','readOwnerCredential','listOwnerTriggers','now','hash','runNonce','handleObservation'].some(k=>typeof io[k]!=='function'))
+   fail('CONFIG');
+ function excluded(c){
+  return c.legacyWriteDisabled===true&&(c.exclusionScope==='DESTINATION_AUTHORITY'?
+   c.activeDestinationLegacyWriters===0:
+   (c.exclusionScope===undefined||c.exclusionScope==='ALL_LEGACY_WRITERS')&&c.activeLegacyWriters===0);
+ }
+ function checkedControl(write){
+  const c=io.readControl();
+  if(!c||c.mode!=='CONFIRMED'||c.epoch!==cfg.epoch||c.release!==cfg.release)
+   fail('ROUTE_UNAVAILABLE');
+  if(write&&(c.writesOpen!==true||!excluded(c)))
+   fail('SAVES_PAUSED');
+ }
+ function ready(route,requested,view,scoped=null){
+  const p=scoped?scoped.confirm(view.currentInput):io.resolveTarget(route,requested,view.currentInput);
+  if(!p||!day(p.date)||(requested!==null&&p.date!==requested)||
+     !same(p.source,view.currentInput)||p.confirmed!==true||
+     !hex(p.readinessSha))fail('SOURCE_NOT_READY');
+  return p;
+ }
+ function dashboardResult(view,a,projection=null){
+  const dashboard=_confirmedDashboardView_(view);
+  if(a&&a.date===dashboard.latest?.date){
+   dashboard.fxAttribution=a;dashboard.fxAttributionAvailable=a.complete===true;
+  }
+  if(projection?.scope==='STORED_DATE_RECONCILED_ACCOUNT_READ_ONLY'&&projection.date===dashboard.latest?.date&&same(projection.checkpoint,dashboard.checkpoint))dashboard.portfolioProjection=projection;
+  return dashboard;
+ }
+ function parse(e){
+  if(!e||e.queryString||Object.keys(e.parameter||{}).length||Object.keys(e.parameters||{}).length||
+     !e.postData||!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(e.postData.type||'')||
+     typeof e.postData.contents!=='string'||e.postData.contents.length>4096)fail('BAD_REQUEST');
+  const req=JSON.parse(e.postData.contents);
+  if(!req||!((['read','readActivationHealth','readDashboard','readDashboardWithHistory','readDividendHistory','readMutationImpact'].includes(req.action)&&keys(req,'action,credential,epoch'))||
+    (req.action==='recalculateDate'&&keys(req,'action,checkpoint,credential,date,epoch'))||
+    (req.action==='readSourcePage'&&keys(req,'action,checkpoint,credential,epoch,kind,limit,offset'))||
+    (req.action==='readAttributionHistory'&&keys(req,'action,checkpoint,credential,epoch,limit,offset'))||
+    (req.action==='mutateSource'&&keys(req,'action,checkpoint,credential,date,epoch,eventId,expectedRowSha,kind,row'))))fail('BAD_REQUEST');
+  if(typeof req.credential!=='string'||req.epoch!==cfg.epoch)fail('BAD_REQUEST');
+  if(['recalculateDate','mutateSource'].includes(req.action)&&(!day(req.date)||!Array.isArray(req.checkpoint)||req.checkpoint.length!==5))
+   fail('BAD_REQUEST');
+  return req;
+ }
+ // Private bridge only: the installed wrapper verifies the Google owner account
+ // and explicit owner binding on every call. The normal HTTP entry never
+ // selects this path from request fields, URL parameters or a client flag.
+ function handleHttp(e,ownerSessionCheck,readTrace){
+  // Private instrumentation only. No request field enables it, no raw
+  // values are passed, and instrumentation cannot affect authorization.
+  const mark=stage=>{if(typeof readTrace==='function')try{readTrace(stage);}catch(_){}};
+  let dashboard=false,phase='LEASE';
+  try{
+   const session=typeof ownerSessionCheck==='function';
+   const direct=session?null:parse(e);
+   // Only recognize the exact read-only owner shape before lease acquisition.
+   // No authorization or dispatch decision is based on this diagnostic flag.
+   if(session&&typeof e?.postData?.contents==='string'&&e.postData.contents.length<=3800){
+    try{const d=JSON.parse(e.postData.contents);dashboard=keys(d,'action')&&['readDashboard','readDashboardWithHistory'].includes(d.action);}catch(_){}
+   }else if(!session)dashboard=direct.action==='readDashboard';
+   mark('leaseRequested');
+   return io.withExecutionLease(()=>{
+    mark('leaseAcquired');
+    phase='CONTROL';
+    let req=direct,ownerReadControlVerified=false;
+    if(session){
+     if(ownerSessionCheck()!==true)fail('OWNER_SESSION_DENIED');
+     mark('ownerAuthenticated');
+     checkedControl(false);
+     mark('controlVerified');
+     if(!e||typeof e.postData?.contents!=='string'||e.postData.contents.length>3800)fail('BAD_REQUEST');
+     const raw=JSON.parse(e.postData.contents);
+     const shapes={readDashboard:'action',readDashboardWithHistory:'action',readActivationHealth:'action',readDividendHistory:'action',
+      readSourcePage:'action,checkpoint,kind,limit,offset',readAttributionHistory:'action,checkpoint,limit,offset',readMutationImpact:'action',
+      mutateSource:'action,checkpoint,date,eventId,expectedRowSha,kind,row'};
+     if(!raw||!Object.prototype.hasOwnProperty.call(shapes,raw.action)||!keys(raw,shapes[raw.action]))fail('BAD_REQUEST');
+     req=parse({postData:{type:'application/json',contents:JSON.stringify({...raw,epoch:cfg.epoch,credential:io.readOwnerCredential()})}});
+     // The owner read routes already passed checkedControl(false) under
+     // this same execution lease. Reuse that check only for these exact
+     // non-mutating requests; never cache between calls or skip write gates.
+     ownerReadControlVerified=['readDashboard','readDashboardWithHistory','readSourcePage','readAttributionHistory'].includes(req.action);
+     mark('requestBound');
+    }
+    const write=['recalculateDate','mutateSource'].includes(req.action);
+    const auth={epoch:cfg.epoch,credential:req.credential};
+    // Staged device probes prove transport/authentication without disclosing any
+    // financial rows or opening the normal reads/writes before final activation.
+    if(req.action==='readActivationHealth'){
+     const c=io.readControl();
+     if(!c||c.epoch!==cfg.epoch||c.release!==cfg.release||
+        !['STAGED','CONFIRMED'].includes(c.mode)||!excluded(c)||
+        (c.mode==='STAGED'&&c.writesOpen!==false))fail('ROUTE_UNAVAILABLE');
+     const v=runtime.readForDevice(auth);
+     if(!v||v.lastCommitInputMatchesCurrent!==true||!v.currentInput||
+        !hex(v.currentInput.manifestSha)||!Number.isSafeInteger(v.currentInput.sourceGeneration))fail('SOURCE_NOT_READY');
+     return {ok:true,result:{mode:c.mode,sourceGeneration:v.currentInput.sourceGeneration,writesOpen:c.writesOpen===true}};
+    }
+    if(!ownerReadControlVerified||write)checkedControl(write);
+    // The runtime authenticates the independent credential; no access_token
+    // fallback, client-supplied rows, source publication or arbitrary action.
+    if(req.action==='readMutationImpact'){
+     if(!session)fail('OWNER_SESSION_DENIED');
+     if(typeof runtime.readMutationImpact!=='function')fail('SOURCE_PAGE_UNBOUND');
+     // Never request verifyNext, prepare a calculation, or invoke a writer.
+     return {ok:true,result:runtime.readMutationImpact(auth)};
+    }
+    if(req.action==='readSourcePage'){
+     if(typeof runtime.readSourcePage!=='function')fail('SOURCE_PAGE_UNBOUND');
+     return {ok:true,result:runtime.readSourcePage(req)};
+    }
+    if(req.action==='readAttributionHistory'){
+     if(typeof runtime.readAttributionHistory!=='function')fail('SOURCE_PAGE_UNBOUND');
+     mark('runtimeStarted');
+     const result=runtime.readAttributionHistory(req);
+     mark('runtimeFinished');
+     return {ok:true,result};
+    }
+    if(req.action==='readDashboardWithHistory'){
+     if(!session)fail('OWNER_SESSION_DENIED');
+     if(typeof runtime.readDashboardWithHistoryForDevice!=='function')fail('SOURCE_PAGE_UNBOUND');
+     phase='CAPTURE';
+     const {view,attribution,firstHistory,portfolioProjection}=runtime.readDashboardWithHistoryForDevice(auth);
+     phase='RESULT';
+     return {ok:true,result:{...dashboardResult(view,attribution,portfolioProjection),firstHistory}};
+    }
+    if(req.action==='readDashboard'&&typeof runtime.readDashboardForDevice==='function'){
+     phase='CAPTURE';
+     const {view,attribution,portfolioProjection}=runtime.readDashboardForDevice(auth);
+     phase='RESULT';
+     return {ok:true,result:dashboardResult(view,attribution,session?portfolioProjection:null)};
+    }
+    phase='READ_VIEW';
+    const view=runtime.readForDevice(auth);
+    if(req.action==='readDividendHistory'){
+     if(!session)fail('OWNER_SESSION_DENIED');
+     // Authentication has already been verified by runtime.readForDevice.
+     return {ok:true,result:typeof io.readDividendHistory==='function'?io.readDividendHistory():
+      {available:false,scope:'PER_SHARE_DISTRIBUTION_ONLY',actualCashAvailable:false}};
+    }
+    if(req.action==='readDashboard'){
+     let a=null;
+     if(typeof runtime.readDashboardAttribution==='function'){
+      try{a=runtime.readDashboardAttribution(auth,view);}catch(_){}
+     }
+     phase='RESULT';
+     return {ok:true,result:dashboardResult(view,a)};
+    }
+    if(!write)return {ok:true,result:view};
+    if(req.action==='mutateSource'){
+     if(req.kind==='referenceData'&&!session)fail('OWNER_SESSION_DENIED');
+     if(typeof runtime.mutateForDevice!=='function')fail('MUTATION_UNBOUND');
+     // Historical retry is checked by the durable input journal.
+     // New mutation requires current checkpoint, strict calculator validation
+     // and, for NAV, an exact independently verified source receipt.
+     checkedControl(true);
+     const admit=source=>{
+      if(typeof io.readLinkedPublication!=='function')return;
+      const linked=io.readLinkedPublication();
+      if(!linked)return;
+      if(!linked.expectedSource||!Number.isSafeInteger(linked.expectedSource.sourceGeneration))fail('PUBLICATION_PENDING');
+      if(same(source,linked.expectedSource)){
+       if(linked.expired===true)return; // expired and never published
+       fail('PUBLICATION_PENDING');
+      }
+      if(source.sourceGeneration<=linked.expectedSource.sourceGeneration)fail('PUBLICATION_PENDING');
+      // After the linked generation is published, protect its exact impact
+      // dates until committed receipts prove completion. Do not skip a gap.
+      if(source.sourceGeneration===linked.expectedSource.sourceGeneration+1){
+       const plan=typeof io.readPublishedImpact==='function'?io.readPublishedImpact(source,true):null;
+       if(!plan||typeof runtime.readObservationProgress!=='function')fail('PUBLICATION_PENDING');
+       const progress=runtime.readObservationProgress(auth,plan);
+       if(!same(progress.source,source)||progress.pendingCount!==0)fail('PUBLICATION_PENDING');
+      }
+     };
+     return {ok:true,result:runtime.mutateForDevice(req,io.verifyNavMutation,admit)};
+    }
+    const proof=ready('DEVICE',req.date,view);
+    checkedControl(true);
+    const result=runtime.runForDevice({...auth,date:proof.date,checkpoint:req.checkpoint,expectedSource:proof.source});
+    return {ok:true,result};
+   });
+  }catch(e){
+   const codes=['CONFIRMED_ENTRY_OWNER_SESSION_DENIED','CONFIRMED_ENTRY_BAD_REQUEST','CONFIRMED_ENTRY_ROUTE_UNAVAILABLE','CONFIRMED_ENTRY_SAVES_PAUSED',
+    'CONFIRMED_ENTRY_PUBLICATION_PENDING','CONFIRMED_ENTRY_DASHBOARD_INVALID','CONFIRMED_ENTRY_SOURCE_NOT_READY','CONFIRMED_JOB_SOURCE_NOT_READY','CONFIRMED_JOB_STALE_CHECKPOINT',
+    'CONFIRMED_JOB_STALE_CAPTURE','INDEPENDENT_WRITER_AUTH_DENIED','INDEPENDENT_WRITER_EPOCH_MISMATCH',
+    'CONFIRMED_MUTATION_STALE_CHECKPOINT','CONFIRMED_MUTATION_EVENT_REUSED','CONFIRMED_MUTATION_ROW_CHANGED',
+    'CONFIRMED_MUTATION_REQUEST','CONFIRMED_MUTATION_INSTRUMENT_REQUEST','CONFIRMED_MUTATION_INSTRUMENT_EXISTS','CONFIRMED_MUTATION_INSTRUMENT_LEGACY_HISTORY','CONFIRMED_MUTATION_LEDGER_INVALID','CONFIRMED_MUTATION_NAV_EVIDENCE','CONFIRMED_MUTATION_REFERENCE',
+    'CONFIRMED_RUNTIME_SOURCE_PAGE_REQUEST','CONFIRMED_RUNTIME_SOURCE_PAGE_STALE',
+    'CONFIRMED_RUNTIME_ATTRIBUTION_REQUEST','CONFIRMED_RUNTIME_ATTRIBUTION_STALE'];
+   const error=e instanceof SyntaxError?'CONFIRMED_ENTRY_BAD_REQUEST':
+    codes.includes(e?.message)?e.message:'CONFIRMED_ENTRY_UNVERIFIED';
+   if(dashboard&&error==='CONFIRMED_ENTRY_UNVERIFIED')_confirmedDashboardDiagnostic734_(phase);
+   return {ok:false,error};
+  }
+ }
+ function handleTrigger(handler,event,budget=null){
+  const mark=(phase,status)=>{
+   if(typeof budget?.trace==='function')try{budget.trace(phase,status);}catch(_){}
+  };
+  const mayStart=ms=>typeof budget?.mayStart!=='function'||budget.mayStart(ms);
+  const defer=(phase,publication)=>{
+   mark(phase,'DEFERRED');
+   return {outcome:'SCHEDULED_BUDGET_DEFERRED',calculationExecuted:false,phase,
+    resumeReason:phase==='CLOCK_LOCK'?'TIME_BUDGET_LOCK':typeof budget?.backupHoldReason==='function'&&budget.backupHoldReason()||'TIME_BUDGET',
+    automaticResumeRequired:true,...(publication===null?{}:{publication})};
+  };
+  // Scheduled execution may wait for an overlapping owner renewal, without
+  // retrying the operation once its body has begun. Device requests unchanged.
+  const acquire=fn=>typeof io.withScheduledExecutionLease==='function'?io.withScheduledExecutionLease(fn,budget):io.withExecutionLease(fn);
+  let entered=false;
+  try{return acquire(()=>{
+   entered=true;checkedControl(true);
+   if(!Object.prototype.hasOwnProperty.call(CONFIRMED_PORTFOLIO_HANDLER_ROLE_,handler))fail('HANDLER_UNKNOWN');
+   // Verify owner inventory, registered UID, actual handler and event source
+   // using the existing tested trigger binder, not a caller-provided flag.
+   const binding=_confirmExistingSnapshotTrigger_(cfg,event,handler,{
+    listOwnerTriggers:()=>{
+     const list=io.listOwnerTriggers();
+     if(['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(handler)&&Array.isArray(list)&&
+        list.filter(t=>t.handler===handler).length>1)fail('DUPLICATE_HISTORY_CLOCK');
+     return list;
+    },now:io.now,hash:io.hash,runNonce:io.runNonce});
+   const role=CONFIRMED_PORTFOLIO_HANDLER_ROLE_[handler];
+   const c15History=['runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010'].includes(handler);
+   const c15Date=typeof _confirmedC15ExactTask734_==='function'?
+    _confirmedC15ExactTask734_(event,handler,c15History?'C_HISTORY_DATE':'C_EVALUATE_DATE'):null;
+   if(c15Date&&!c15History&&(role!=='CALCULATE_IMPACT_DATE'||handler!=='runPendingTradeSnapshotRebuild'))
+    fail('C15_EVALUATION_ROUTE');
+   const c15Wait=reason=>({outcome:'C15_EXACT_DATE_WAIT',date:c15Date,calculationExecuted:false,reason});
+   // After authenticating the existing clock, defer optional heavy work while
+   // the daily independent backup owns its bounded window. This is only a
+   // scheduling gate: it cannot authorize a Writer or change source dates.
+   const optional=['runPendingTradeSnapshotRebuild','runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010','runPortfolioCloseWatchdog2030'].includes(handler);
+   if(binding.triggerKind==='CLOCK'&&optional&&typeof io.scheduledBackupHoldReason==='function'){
+    const hold=()=>{try{const r=io.scheduledBackupHoldReason();return r===null?null:['BACKUP_IN_PROGRESS','BACKUP_PRIORITY_WINDOW','BACKUP_STATE_UNVERIFIED'].includes(r)?r:'BACKUP_STATE_UNVERIFIED';}catch(_){return 'BACKUP_STATE_UNVERIFIED';}};
+    if(budget)budget.backupHoldReason=hold;
+    if(hold())return defer('BACKUP_PRIORITY',null);
+   }
+   if(role==='OBSERVE_OR_REQUEUE'||role==='REGISTER_IMPACT'){
+    // Existing observation/impact queue path only. Never advertise this as
+    // a successful calculation or silently discard a queue notification.
+    if(!mayStart(45000))return defer('OBSERVATION_QUEUE',null);
+    const result=io.handleObservation(binding,role,event);
+    return {role,calculationExecuted:false,result};
+   }
+   // The regular evening clock first admits its independently authenticated
+   // source stage. Do not spend its entire execution window on evaluation
+   // before exact-day close evidence has been retained. The wrapper may
+   // resume this entry with the same real event and remaining time.
+   if(budget?.preferCloseSource===true&&handler==='runDailyPortfolioClose1900'&&binding.triggerKind==='CLOCK')
+    return {outcome:'SCHEDULED_SOURCE_FIRST',role,calculationExecuted:false};
+   // Authenticate exact existing clocks before their independent source or durable
+   // joint-journal recovery phase; no calculation, data mutation or new trigger here.
+   const dependency={runPortfolioMorningKrxBackfill0845:'NAV',runPortfolioCloseBackfill2210:'FX',
+    runPendingTradeSnapshotRebuild:'JOINT_RECOVERY'}[handler];
+   if(dependency&&budget?.preferDependency===dependency&&binding.triggerKind==='CLOCK')
+    return {outcome:'SCHEDULED_DEPENDENCY_FIRST',dependency,role,calculationExecuted:false};
+   // Only registered regular calculation clocks may consume a reviewed
+   // publication. This does not contact a provider or invent a target date.
+   let publication=null;
+   if(binding.triggerKind==='CLOCK'&&['runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845',
+     'runPortfolioCloseBackfill2210'].includes(handler)&&typeof io.publishLinkedInputs==='function'){
+    if(!mayStart(120000))return defer('LINKED_PUBLICATION',null);
+    mark('LINKED_PUBLICATION','STARTED');
+    publication=io.publishLinkedInputs();
+    // Report only via the wrapper's bounded status whitelist, even when
+    // subsequent evaluation readiness fails; never report receipt contents.
+    if(budget)budget.linkedPublicationOutcome=typeof publication?.outcome==='string'?publication.outcome:null;
+    mark('LINKED_PUBLICATION','RETURNED');
+    checkedControl(true);
+   }
+   if(!mayStart(90000))return defer('EVALUATION_INPUT',publication);
+   mark('EVALUATION_INPUT','STARTED');
+   const auth={epoch:cfg.epoch,credential:io.readOwnerCredential()};
+   const paired=role==='CALCULATE_IMPACT_DATE'&&typeof runtime.readScheduledImpactView==='function'?
+    runtime.readScheduledImpactView({...auth,verifyNext:true}):null;
+   const historyClock=['runPortfolioHistoricalBackfill0010','runPortfolioHistoricalBackfill2240'].includes(handler)&&binding.triggerKind==='CLOCK';
+   const scoped=historyClock&&typeof io.historyCandidate==='function'&&typeof runtime.lookupHistoryReceipt==='function'?
+    io.historyCandidate(binding):null;
+   const candidate=scoped?.candidate;
+   const probe=candidate?runtime.lookupHistoryReceipt(auth,candidate):null;
+   const midnight=probe||(handler==='runPortfolioHistoricalBackfill0010'&&historyClock&&typeof runtime.readMidnightView==='function'?runtime.readMidnightView(auth):null);
+   const view=paired?paired.view:midnight?midnight.view:runtime.readForDevice(auth);
+   // Resolver supplies the previously verified market/impact date rather
+   // than trigger wall time (particularly the midnight backfill).
+   let requested=null,mutationReadiness=null;
+   if(role==='CALCULATE_IMPACT_DATE'&&typeof runtime.readMutationImpact==='function'){
+    const impact=paired?paired.impact:runtime.readMutationImpact({...auth,verifyNext:true});
+    if(!same(impact.checkpoint,view.checkpoint)||!same(impact.source,view.currentInput))fail('SOURCE_NOT_READY');
+    requested=impact.nextDate;
+    if(requested!==null){
+     const p=impact.readiness;
+     if(!p||p.date!==requested||!same(p.source,view.currentInput)||p.confirmed!==true||!hex(p.readinessSha))fail('SOURCE_NOT_READY');
+     mutationReadiness=p;
+    }
+    // No pending mutation date does not mean all calendar dates or other
+    // queued source changes are complete. Keep the existing resolver path.
+   }
+   let observation=null,publishedImpact=null;
+   if(role==='CALCULATE_IMPACT_DATE'&&requested===null&&typeof io.nextObservation==='function'&&
+      typeof io.completeObservation==='function'&&typeof runtime.readObservationProgress==='function'){
+    observation=io.nextObservation(view.currentInput);
+    if(observation){
+     const progress=runtime.readObservationProgress(auth,observation);
+     if(!same(progress.checkpoint,view.checkpoint)||!same(progress.source,view.currentInput))fail('SOURCE_NOT_READY');
+     if(progress.pendingCount===0){
+      if(c15Date)return c15Wait('OBSERVATION_ALREADY_DRAINED');
+      checkedControl(true);
+      return {role,calculationExecuted:false,observation:io.completeObservation(observation,progress)};
+     }
+     requested=progress.nextDate;
+    }
+   }
+   // Existing registered hourly clock drains the exact reviewed publication
+   // dates one by one; journal receipts prevent duplicate recalculation.
+   // Do not displace pending transaction or observation impact work.
+   if(role==='CALCULATE_IMPACT_DATE'&&requested===null&&!observation&&
+      typeof io.readPublishedImpact==='function'&&typeof runtime.readObservationProgress==='function'){
+    publishedImpact=io.readPublishedImpact(view.currentInput);
+    if(publishedImpact){
+     const progress=runtime.readObservationProgress(auth,publishedImpact);
+     if(!same(progress.checkpoint,view.checkpoint)||!same(progress.source,view.currentInput))fail('SOURCE_NOT_READY');
+     if(progress.pendingCount===0&&c15Date)return c15Wait('PUBLICATION_ALREADY_DRAINED');
+     if(progress.pendingCount===0)return {role,calculationExecuted:false,
+      publicationImpact:{publicationSha:publishedImpact.publicationSha,completed:true,verifiedCount:progress.verifiedCount}};
+     requested=progress.nextDate;
+    }
+   }
+   if(c15Date&&!c15History&&requested!==c15Date)return c15Wait(requested===null?'NO_REVIEWED_EVALUATION_TARGET':'OTHER_EVALUATION_DATE_PENDING');
+   let proof;
+   try{
+    proof=mutationReadiness||ready(publishedImpact?'DEVICE':binding,requested,view,scoped);
+   }
+   catch(err){
+    // Only an authenticated clock with an exact missing-target result can
+    // wait. Specific targets, invalid proof and uncertain writes fail closed.
+    const noTarget=binding.triggerKind==='CLOCK'&&requested===null&&!mutationReadiness&&!observation&&!publishedImpact&&
+       err?.message==='CONFIRMED_PORT_READINESS_NO_TARGET';
+    if(noTarget&&handler==='runPendingTradeSnapshotRebuild'&&role==='CALCULATE_IMPACT_DATE'){
+     mark('EVALUATION_INPUT','DEFERRED');
+     return {outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET',role,calculationExecuted:false};
+    }
+    // The wrapper sets this marker only after the corresponding independently
+    // authenticated dependency returns a bounded nonwriting wait outcome.
+    const regularWait=role==='CALCULATE_PENDING_KRX_DATE'&&
+       ((handler==='runPortfolioCloseBackfill2210'&&budget?.reviewedTargetWait==='FX')||
+        (handler==='runPortfolioMorningKrxBackfill0845'&&budget?.reviewedTargetWait==='NAV')||
+        (handler==='runDailyPortfolioClose1900'&&budget?.reviewedTargetWait==='CLOSE'&&budget.preferCloseSource===false));
+    if(noTarget&&regularWait&&view.lastCommitInputMatchesCurrent===true&&budget?.preferDependency===null&&
+       ['NO_LINKED_PUBLICATION','STALE_OR_PREVIOUSLY_APPLIED_PUBLICATION'].includes(publication?.outcome)&&
+       typeof runtime.readMutationImpact==='function'&&typeof io.nextObservation==='function'&&
+       typeof io.readPublishedImpact==='function'&&typeof runtime.readObservationProgress==='function'){
+     // A current head alone is NOT evidence that every historical impact was
+     // saved. Check the existing pending queues read-only before deferring.
+     const impact=runtime.readMutationImpact(auth);
+     const exact=p=>p&&same(p.checkpoint,view.checkpoint)&&same(p.source,view.currentInput);
+     if(!exact(impact)||impact.nextDate!==null||impact.pendingCount!==0||io.nextObservation(view.currentInput))throw err;
+     const linked=io.readPublishedImpact(view.currentInput,true);
+     if(linked){
+      const progress=runtime.readObservationProgress(auth,linked);
+      if(!exact(progress)||progress.pendingCount!==0)throw err;
+     }else if(publication.outcome==='STALE_OR_PREVIOUSLY_APPLIED_PUBLICATION')throw err;
+     checkedControl(true);
+     mark('EVALUATION_INPUT','DEFERRED');
+     return {outcome:'SCHEDULED_NO_REVIEWED_EVALUATION_TARGET',role,calculationExecuted:false,publication};
+    }
+    throw err;
+   }
+   mark('EVALUATION_INPUT','RETURNED');
+   if(c15Date&&proof.date!==c15Date)return c15Wait('EVALUATION_READINESS_DATE_MISMATCH');
+   checkedControl(true);
+   if(probe)probe.verify();
+   if(probe?.job){
+    if(!same(proof,candidate))fail('MIDNIGHT_REVIEW_DRIFT');
+    // Preserve the scheduled recovery proof contract. No coordinator or
+    // save was invoked. This says nothing about other dates or queues.
+    mark('EVALUATION_READBACK','RETURNED');
+    return {role,calculationExecuted:false,receiptHandler:handler,
+     ...(handler==='runPortfolioHistoricalBackfill0010'?{midnightReceiptOnly:true,outcome:'MIDNIGHT_CURRENT_RECEIPT'}:
+      {outcome:'HISTORY_CURRENT_RECEIPT'}),
+     job:probe.job};
+   }
+   if(!mayStart(75000))return defer('EVALUATION_SAVE',publication);
+   mark('EVALUATION_SAVE','STARTED');
+   const result=runtime.runForHandler(handler,{...auth,date:proof.date,targetVerified:true,
+     ...(midnight?.hint?{midnightHint:midnight.hint}:{}),
+     checkpoint:view.checkpoint,expectedSource:proof.source});
+   mark('EVALUATION_SAVE','RETURNED');
+   // Once the writer returns, leave durable receipt reconciliation to the
+   // existing impact/observation clocks if there is no time to verify it.
+   if((publishedImpact||observation)&&!mayStart(45000)){
+    mark('EVALUATION_READBACK','DEFERRED');
+    return {...result,readbackDeferred:true};
+   }
+   if(publishedImpact){
+    const progress=runtime.readObservationProgress(auth,publishedImpact);
+    return {...result,publicationImpact:{publicationSha:publishedImpact.publicationSha,
+      completed:progress.pendingCount===0,verifiedCount:progress.verifiedCount,pendingCount:progress.pendingCount}};
+   }
+   if(!observation)return publication===null?result:{...result,publication};
+   const progress=runtime.readObservationProgress(auth,observation);
+   checkedControl(true);
+   return {...result,observation:progress.pendingCount===0?io.completeObservation(observation,progress):
+     {completed:false,runId:observation.runId,pendingCount:progress.pendingCount}};
+
+  });}catch(err){
+   // Only the pre-body budget guard may classify a lock-budget miss as a
+   // deferred execution. A busy lock or uncertain entered body is not success.
+   if(!entered&&err?.message==='CONFIRMED_SCHEDULE_LOCK_BUDGET_DEFERRED')return {...defer('CLOCK_LOCK',null),clockVerified:false};
+   throw err;
+  }
+ }
+ return Object.freeze({handleHttp,handleTrigger});
+}
+
+function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
+ const started=env.now(),root='confirmed_install_'+cfg.epoch+'_',key=root+'c15_due_v1';
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hash=v=>env.hash(c(v));
+ const ptr=k=>JSON.parse(env.get(root+k)||'null'),input=_confirmedInputGasPort_(cfg);
+ const authority=_makeConfirmedInputAuthority_(input,cfg);
+ let checked,adapter,rolloverProposal,maintenanceProposal,workMemo=null,terminalAck=null;
+ const state=()=>_confirmedC15OwnerState734_(env,cfg,ports,_snapshotGasOwnerTriggerInventory_());
+ const hold=()=>ports.operatingIo.scheduledBackupHoldReason();
+ // A one-claim storage observation is carried by the immutable approval. No deferred
+ // clock entry is synthesized. Recheck every pin again inside the index CAS.
+ function savedGuard(old,a,w,v,s,clock){
+  const cert=a.jointRecovery;
+  if(!cert||old?.state!=='DIRTY'||cert.claimSha!==hash(old))return null;
+  const b=cert,t=w.tasks[b.position],journal='joint_market734_'+b.date;
+  const legacy=b.recoveryKind==='LEGACY_PREENTRY_20261230'&&b.logRef==='issue734-comment-8212022735'&&
+   old.dispatchPhase===undefined&&old.claimedAt===1798608007194&&b.position===7&&b.date==='2026-12-29'&&
+   t?.route==='C_EVALUATE_DATE';
+  if(b.recoveryKind!==undefined&&!legacy)throw Error('C15_RESULT_SCOPE');
+  const expectedRoute=legacy?'C_EVALUATE_DATE':'C_JOINT_DATE';
+  if(!a.rebindGrantRef||b.result!=='UNSAVED'||b.rows!==0||b.receipts!==0||
+     b.eventId!==_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',b.date,v.source,env.hash)||
+     !same(b.clock,ptr('c15_clock_ack'))||
+     !same(b.claim,old)||b.claimSha!==cert.claimSha||b.targetSha!==plan.targetSha||
+     b.headSha!==hash(v.head)||b.sourceSha!==hash(v.source)||b.clockSha!==hash(ptr('c15_clock_ack'))||
+     !same(b.workRef,a.workRef)||!t||t.windowSha!==b.windowSha||t.date!==b.date||
+     t.route!==expectedRoute||clock.positions.includes(b.position)||clock.deferred?.claimSha===cert.claimSha||
+     !Array.isArray(cert.sideKeys)||!cert.sideKeys.includes(journal)||!cert.sideKeys.includes('c15_due_v1')||
+     _confirmedC15Route734_(env,cfg,t,checked.active,a)?.mode!==expectedRoute)throw Error('C15_RESULT_SCOPE');
+  const stable=()=>env.now()<Math.min(cert.expiresAt,t.deadline,a.expiresAt,checked.controlUntil)&&
+   env.get(root+journal)===null&&env.get(root+'archive_day_'+b.date+'_save')===null&&
+   input.getPending()===null&&same(input.getHead(),v.head)&&env.get(key)===s.raw&&
+   hash(cert.sideKeys.map(k=>env.get(root+k)))===cert.sideSha;
+  authority.io.lock(()=>{
+   if(!stable())throw Error('C15_RESULT_DRIFT');
+   const state=authority.io.readState();
+   if(state.generation!==v.head.snapshot.seq||!same(state.source,legacy?b.snapshotSource:v.source)||
+      state.digest!==b.snapshotDigest||hash(state.journal)!==b.journalSha||
+      state.rows.some(row=>row[0]===b.date)||state.journal.some(r=>r.eventId===b.eventId||r.dates.includes(b.date))||
+      !stable())throw Error('C15_RESULT_DRIFT');
+  });
+  return {stable,lock:fn=>env.withUserLock(fn)};
+ }
+ function work(run,old=null){
+  rolloverProposal=null;maintenanceProposal=null;
+  const s=io.batch(key),v=authority.inspect(),a=checked.approval;
+  const workRef=ptr('c15_work_ref'),w=workMemo&&same(workMemo.ref,workRef)?workMemo.body:_readJointCashRecord734_(env,cfg,workRef,'c15-work-734');
+  workMemo={ref:workRef,body:w};
+  if(!same(a.workRef,workRef)||!same(v.head,s.head)||v.pending||hash(v.source)!==s.sourceSha||
+     w.policySha!==a.policySha||w.targetSha!==plan.targetSha||
+     w.ownerReviewed!==true||w.expiresAt> a.expiresAt||!Number.isSafeInteger(w.expiresAt)||!Number.isSafeInteger(w.auditAt)||w.expiresAt<=env.now()||
+     !Array.isArray(w.tasks)||w.tasks.length!==a.windows.length||w.tasks.length>490||
+     !same(w.tasks.map(t=>t.windowSha).sort(),a.windows.map(hash).sort()))throw Error('C15_WORK_DRIFT');
+  const windowsBySha=new Map(a.windows.map(win=>[hash(win),win]));
+  if(windowsBySha.size!==a.windows.length)throw Error('C15_WORK_DRIFT');
+  const restore=_readJointCashRecord734_(env,cfg,a.restoreRef,'c15-restore-734');
+  if(!same(restore.source,w.source)||restore.backupReadback!==true||restore.restoreReadOnly!==true||
+     restore.ownerReviewed!==true||!_confirmedC15RestoreModeAllowed734_(restore,a,plan.targetSha))
+   throw Error('C15_RESTORE');
+  if(a.sourceContinuityApproved===true&&(!restore.head||!restore.seed||
+     !['snapshotDigest','journalSha'].every(k=>/^[a-f0-9]{64}$/.test(restore[k]||''))))throw Error('C15_RESTORE_BASELINE');
+  const exactRestore=same(restore.source,v.source)&&(!restore.head||same(restore.head,v.head));
+  const history=_confirmedC15Historical734_(env,cfg,input,authority,restore,v,a.active.sha);
+  const continuity=exactRestore?null:(a.sourceContinuityApproved===true?
+   _confirmedC15VerifyContinuity734_(input,authority,cfg,restore,v,history.capture):null);
+  if(!exactRestore&&!continuity)throw Error('C15_SOURCE_CONTINUITY');
+  let resolved=old?.state!=='DIRTY';
+  // Occurrence acknowledgements suppress only a returned clock slot, not
+  // its financial obligation. Later approved recovery slots remain due.
+  const clock=readClock(workRef,w.tasks.length);
+  const audited=savedGuard(old,a,w,v,s,clock);
+  // PREPARED is a protocol proof, not a time-based guess. The exact
+  // immutable task and pointer must still match; the old invocation can
+  // only enter by CAS of this very record. Neither ACK nor completion is
+  // manufactured. Existing receipt verification continues independently.
+  const preparedPos=old?.state==='DIRTY'&&old.dispatchPhase==='PREPARED'&&
+   old.pointerSha===adapter.pointers(s)&&old.view.sourceSha===s.sourceSha&&
+   old.view.revision===w.revision&&old.view.policySha===w.policySha?
+   w.tasks.findIndex(t=>hash([t.date,t.lane,t.planSha,t.jobSha,s.sourceSha])===old.job):-1;
+  const preparedTask=w.tasks[preparedPos],preparedWindow=windowsBySha.get(preparedTask?.windowSha);
+  const prepared=preparedPos>=0&&!clock.positions.includes(preparedPos)&&
+   !(clock.retired||[]).some(r=>r.from===preparedPos)&&clock.deferred?.claimSha!==hash(old)&&
+   preparedTask.authorized===true&&preparedWindow&&same(preparedTask,{...preparedWindow,windowSha:preparedTask.windowSha})&&
+   (preparedTask.deadline<=env.now()||!!_confirmedC15Route734_(env,cfg,preparedTask,checked.active,a));
+  if(prepared)resolved=true;
+  const retired=clock.retired||[], retiredBy=new Map(retired.map(r=>[r.from,r]));
+  for(const r of retired){
+   const t=w.tasks[r.from],n=w.tasks[r.to];
+   if(t.deadline>env.now()||n.supersedesWindowSha!==t.windowSha||n.obligationSha!==t.obligationSha||
+      !/^[a-f0-9]{64}$/.test(t.obligationSha||'')||n.date!==t.date||n.planSha!==t.planSha||
+      !(n.lane===t.lane||t.lane==='runPortfolioHistoricalBackfill2240'&&n.lane==='runPortfolioHistoricalBackfill0010')||
+      n.earliest<t.deadline||n.deadline<=t.deadline)throw Error('C15_ROLLOVER_DRIFT');
+  }
+  let missed=w.missed,proposal=null,expiredSlotVerified=false;
+  const prev=old?.view?.next;
+  if(prev&&prev[1]<=env.now()){
+   const pos=w.tasks.findIndex(t=>hash([t.date,t.lane,t.planSha,t.jobSha,old.view.sourceSha])===prev[4]);
+   if(pos>=0&&retiredBy.has(pos)){
+    let n=pos;while(retiredBy.has(n))n=retiredBy.get(n).to;
+    if(retiredBy.get(pos).claimSha===hash(old)){
+     resolved=true;
+     const successor=_confirmedC15SuccessorSlots734_(w.tasks,n,env.now(),clock.positions.concat([...retiredBy.keys()]));
+     if(successor)proposal=successor.edges.map(([from,to])=>({from,to,claimSha:hash(old)}));
+     const final=successor?successor.final:n;
+     if(clock.positions.includes(final))expiredSlotVerified=true;
+     else missed={previous:prev[4],jobSha:w.tasks[final].jobSha,verified:true};
+    }
+   }else if(pos>=0&&clock.positions.includes(pos)){
+    if(clock.lastClaim===hash(old)){resolved=true;expiredSlotVerified=true;}
+   }else if(pos>=0){
+    const returned=clock.deferred?.position===pos&&clock.deferred.claimSha===hash(old)&&
+      (clock.deferred.headSha===hash(v.head)&&clock.deferred.sourceSha===s.sourceSha||
+      continuity?.sourceContinuityVerified===true&&clock.deferred.sourceGeneration<v.source.sourceGeneration);
+    if(old.state==='CLEAN'||returned||prepared&&pos===preparedPos){
+     const next=_confirmedC15SuccessorSlots734_(w.tasks,pos,env.now(),clock.positions.concat([...retiredBy.keys()]));
+     if(next){
+      const claimSha=hash(old);
+      proposal=next.edges.map(([from,to])=>({from,to,claimSha}));
+      missed={previous:prev[4],jobSha:w.tasks[next.final].jobSha,verified:true};resolved=true;
+     }
+    }
+   }
+  }
+  // Only the exact immutable maintenance-only route may recover a lost claim.
+  // No on-the-fly re-execution, timer-only clearing, or acknowledgement as FINISHED.
+  if(!resolved&&!proposal&&old?.state==='DIRTY'){
+   const pos=w.tasks.findIndex(t=>hash([t.date,t.lane,t.planSha,t.jobSha,old.view.sourceSha])===old.job),t=w.tasks[pos];
+   const win=t&&windowsBySha.get(t.windowSha);
+   if(t&&win&&win.jobSha===t.jobSha&&win.route===t.route&&win.obligationSha===t.obligationSha&&win.fullRole===false){
+    const candidate=_confirmedC15MaintenanceRecovery734_(old,t,pos,clock,{...s,pointerSha:adapter.pointers(s)},env.now(),env.hash,c);
+    if(candidate){maintenanceProposal={...candidate,old,raw:s.raw,workRef,head:v.head,source:v.source,pointerSha:adapter.pointers(s),clock};resolved=true;}
+   }
+  }
+  const extraRetired=new Set((proposal||[]).map(r=>r.from));
+  const cooldowns=new Map((clock.cooldowns||[]).map(([i,at])=>[i,at]));
+  if(maintenanceProposal)cooldowns.set(maintenanceProposal.position,maintenanceProposal.retryAt);
+  const tasks=w.tasks.map((t,i)=>{
+   const win=windowsBySha.get(t.windowSha);
+   if(!t.route||!win||win.jobSha!==t.jobSha||win.route!==t.route||win.planSha!==t.planSha||
+      win.date!==t.date||win.lane!==t.lane||win.obligationSha!==t.obligationSha||
+      win.supersedesWindowSha!==t.supersedesWindowSha)
+    throw Error('C15_TASK_WINDOW');
+   if(t.state==='READBACK_VERIFIED')throw Error('C15_CACHED_COMPLETION');
+   const id=hash([t.date,t.lane,t.planSha,t.jobSha,old?.view?.sourceSha??s.sourceSha]);
+   // Financial proof never suppresses seal, watchdog, transaction, token,
+   // dividend or historical maintenance responsibilities.
+   if(clock.positions.includes(i)){
+    if(old?.job===id&&clock.lastClaim===hash(old))resolved=true;
+    return null;
+   }
+   if(retiredBy.has(i)||extraRetired.has(i))return null;
+   // A returned budget deferral is not a completed slot. The same admitted
+   // occurrence remains due; only release this exact dirty claim after an
+   // independent head/source check. An unknown result never uses this path.
+   if(old?.job===id&&clock.deferred?.position===i&&clock.deferred.claimSha===hash(old)&&
+     (clock.deferred.headSha===hash(v.head)&&clock.deferred.sourceSha===s.sourceSha||
+      continuity?.sourceContinuityVerified===true&&clock.deferred.sourceGeneration<v.source.sourceGeneration))resolved=true;
+   const cooldown=cooldowns.get(i);let projected=cooldown===undefined?t:{...t,c15RetryAt:cooldown};
+   if(_confirmedC15Nonfinancial734_(t)&&win.fullRole===false){
+    const m=_confirmedC15MaintenanceStatus734_(s.maintenance?.[t.route],t.route,env.hash,c);
+    if(m?.invalid)projected={...projected,c15MaintenanceStatus:'INVALID'};
+    else if(m&&m.windowSha===t.windowSha&&m.obligationSha===t.obligationSha)projected={...projected,c15MaintenanceStatus:m.status};
+    else if(m&&m.deadline>env.now())projected={...projected,c15MaintenanceStatus:'CLAIMED'};
+    return projected;
+   }
+   if(['REGULAR','C_DISPLAY','C_NH_SESSION','C_DIVIDEND','C_FX_DATE'].includes(t.route))return projected;
+   if(t.earliest>env.now())return projected;
+   // Independent exact readback for each financial operation.
+   const past=['C_MARKET_DATE','C_JOINT_DATE','C_EVALUATE_DATE','C_HISTORY_DATE'].includes(t.route)?
+    history.lookup(t.date):null;
+   if(t.route==='C_MARKET_DATE'&&!past)return projected;
+   const receipt=past?past.readbackSha:['C_EVALUATE_DATE','C_HISTORY_DATE'].includes(t.route)?
+    _confirmedC15VerifiedEvaluation734_(env,cfg,authority,t,v,input):_confirmedC15VerifiedTask734_(env,cfg,authority,t,v.source);
+   if(!receipt){
+    if(t.route==='C_JOINT_DATE'&&old?.job===id&&_confirmedC15JointProgress734_(env,cfg,t,v))resolved=true;
+    return projected;
+   }
+   if(old?.job===id)resolved=true;
+   if(prev?.[4]===id&&prev[1]<=env.now())missed={previous:id,jobSha:t.jobSha,verified:true};
+   return {...t,state:'READBACK_VERIFIED',receiptDate:t.date,receiptSha:receipt,receiptSourceSha:s.sourceSha};
+  }).filter(Boolean);
+  if(audited){
+   if(resolved||proposal||maintenanceProposal||!audited.stable())throw Error('C15_RESULT_CONFLICT');
+   resolved=true;
+  }
+  if(!resolved&&w.resolutionRef){
+   const r=_readJointCashRecord734_(env,cfg,w.resolutionRef,'c15-resolution-734');
+   resolved=r.ownerReviewed===true&&r.noActiveClaim===true&&r.job===old.job&&r.generation===old.generation&&
+    r.claimSha===hash(old)&&r.journalReadback===true&&r.targetSha===plan.targetSha&&same(r.head,v.head)&&
+    !tasks.some(t=>hash([t.date,t.lane,t.planSha,t.jobSha,s.sourceSha])===old.job&&t.state!=='READBACK_VERIFIED');
+  }
+  history.stable();
+  const currentAuthority=authority.inspect(),final=io.batch(key);
+  if(!same(ptr('c15_work_ref'),workRef)||ptr('control_ref')?.sha!==checked.controlSha||
+     !same(currentAuthority,v)||adapter.pointers(final)!==adapter.pointers(s)||
+     !same(final.maintenance??null,s.maintenance??null))
+   throw Error('C15_WORK_DRIFT');
+  if(proposal)rolloverProposal={workRef,clock,proposal,head:v.head,old,raw:s.raw,pointerSha:adapter.pointers(s)};
+  // The already pinned nonwriting joint result is the only exception
+  // to dependency order. Scope it to the same exact live source/head and
+  // outstanding immutable window, and require no durable journal/archive.
+  // No provider or snapshot query is added here; direct entry performs the
+  // existing independent exact-target check before any financial write.
+  const d=clock.deferred,waitTask=Number.isSafeInteger(d?.position)?w.tasks[d.position]:null;
+  const priorImpactWait=d?.returnedBeforeJournal==='JOINT_CASH_WAIT_PREVIOUS_IMPACT'&&
+   waitTask?.route==='C_JOINT_DATE'&&d.headSha===hash(v.head)&&d.sourceSha===s.sourceSha&&
+   d.sourceGeneration===v.source.sourceGeneration&&
+   tasks.some(t=>t.windowSha===waitTask.windowSha&&t.state!=='READBACK_VERIFIED')&&
+   env.get(root+'joint_market734_'+waitTask.date)===null&&env.get(root+'archive_day_'+waitTask.date+'_save')===null?
+   {reason:d.returnedBeforeJournal,windowSha:waitTask.windowSha,date:waitTask.date,runDay:waitTask.runDay,planSha:waitTask.planSha}:null;
+  return {complete:true,uncertain:false,restoreVerified:exactRestore,...continuity,revision:w.revision,policySha:w.policySha,
+   sourceSha:s.sourceSha,tasks,separateMaintenance:true,...(priorImpactWait?{priorImpactWait}:{}),
+   shardsSha:hash(priorImpactWait?[workRef,tasks,priorImpactWait]:[workRef,tasks]),pointerSha:adapter.pointers(s),
+   auditAt:Math.min(w.expiresAt,w.auditAt),missed,rollover:proposal,maintenanceRecovery:maintenanceProposal?{position:maintenanceProposal.position,claimSha:maintenanceProposal.claimSha,retryAt:maintenanceProposal.retryAt,route:maintenanceProposal.route}:null,expiredSlotVerified,
+   audited,noActiveClaim:resolved,journalResolved:resolved,authorizedRebuild:w.rebuildApproved===true&&s.raw===null,
+   generationFloor:w.generationFloor,successorProviderVerified:false,
+   storedSuccessorWindows:tasks.filter(t=>t.runDay>='2027-01-01'&&t.earliest<=env.now()&&t.state!=='READBACK_VERIFIED'&&
+    _confirmedC15StoredSuccessor734_(env,cfg,t,checked.active,a)).map(t=>t.windowSha)};
+ }
+ function readClock(workRef,size){
+  const r=ptr('c15_clock_ack');
+  if(!r||r.workSha!==workRef.sha)return {workSha:workRef.sha,positions:[],lastClaim:null};
+  const {sha,...v}=r;
+  if(sha!==hash(v)||!Array.isArray(v.positions)||v.positions.length>size||
+    new Set(v.positions).size!==v.positions.length||v.positions.some(i=>!Number.isSafeInteger(i)||i<0||i>=size))
+   throw Error('C15_CLOCK_ACK');
+  if(v.deferred&&(!Number.isSafeInteger(v.deferred.position)||v.deferred.position<0||
+     v.deferred.position>=size||v.positions.includes(v.deferred.position)||
+     !Number.isSafeInteger(v.deferred.sourceGeneration)||v.deferred.sourceGeneration<1||
+     !['claimSha','headSha','sourceSha'].every(k=>/^[a-f0-9]{64}$/.test(v.deferred[k]||''))))
+   throw Error('C15_CLOCK_ACK');
+  if(v.retired&&(!Array.isArray(v.retired)||v.retired.length>60||
+     new Set(v.retired.map(r=>r.from)).size!==v.retired.length||
+     v.retired.some(r=>![r.from,r.to].every(i=>Number.isSafeInteger(i)&&i>=0&&i<size)||r.from===r.to||
+       v.positions.includes(r.from)||!/^[a-f0-9]{64}$/.test(r.claimSha||''))))throw Error('C15_CLOCK_ACK');
+  if(v.cooldowns&&(!Array.isArray(v.cooldowns)||v.cooldowns.length>120||
+     new Set(v.cooldowns.map(x=>x[0])).size!==v.cooldowns.length||
+     v.cooldowns.some(x=>!Array.isArray(x)||x.length!==2||!Number.isSafeInteger(x[0])||x[0]<0||x[0]>=size||
+      !Number.isSafeInteger(x[1])||v.positions.includes(x[0]))))throw Error('C15_CLOCK_ACK');
+  return v;
+ }
+ function commitRollover(run,old,proof){
+  const p=rolloverProposal;
+  if(!p||!same(p.old,old)||!same(p.proposal,proof.rollover)||p.pointerSha!==proof.pointerSha)
+   throw Error('C15_ROLLOVER_DRIFT');
+  return input.lock(()=>{
+   const s=io.batch(key);
+   if(s.raw!==p.raw||!same(p.workRef,ptr('c15_work_ref'))||!same(input.getHead(),p.head)||input.getPending()!==null||
+      adapter.pointers(s)!==p.pointerSha||!s.renewalVerified||env.now()>=checked.approval.expiresAt)return null;
+   const clock={...p.clock,retired:[...(p.clock.retired||[]),...p.proposal]};
+   if(clock.deferred&&p.proposal.some(r=>r.from===clock.deferred.position))delete clock.deferred;
+   if(clock.cooldowns)clock.cooldowns=clock.cooldowns.filter(([i])=>!p.proposal.some(r=>r.from===i));
+   if(clock.retired.length>60)throw Error('C15_ROLLOVER_CAPACITY');
+   const body=c({...clock,sha:hash(clock)});
+   if(io.bytes(body)>8192)throw Error('C15_CLOCK_CAPACITY');
+   try{env.set(root+'c15_clock_ack',body);}catch(_){}
+   if(env.get(root+'c15_clock_ack')!==body)throw Error('C15_CLOCK_UNCERTAIN');
+   const next=io.batch(key),stable=v=>{const {inputPins,...rest}=v;return rest;};
+   if(!same(stable(next),stable(s)))return null;
+   return next;
+  });
+ }
+ function commitMaintenanceRecovery(run,old,proof){
+  const p=maintenanceProposal,r=proof.maintenanceRecovery;
+  if(!p||!r||!same(p.old,old)||!same(r,{position:p.position,claimSha:p.claimSha,retryAt:p.retryAt,route:p.route})||p.pointerSha!==proof.pointerSha)return null;
+  // The existing user execution lease proves no worker is running. The
+  // original input lock then ensures a matching head, no pending commit,
+  // stable exact clock/claim, approval and control before deferring it.
+  try{return ports.operatingIo.withExecutionLease(()=>input.lock(()=>{
+   const s=io.batch(key),now=env.now();
+   if(now>=Math.min(old.expiresAt,checked.approval.expiresAt,p.retryAt)||s.raw!==p.raw||!s.renewalVerified||s.pending||
+      adapter.pointers(s)!==p.pointerSha||!same(input.getHead(),p.head)||input.getPending()!==null||
+      !same(ptr('c15_work_ref'),p.workRef)||!same(s.approval,checked.approval.ref)||s.controlSha!==checked.controlSha)return null;
+   const ack={...p.clock,deferred:{position:p.position,claimSha:p.claimSha,headSha:hash(p.head),sourceSha:hash(p.source),sourceGeneration:p.source.sourceGeneration},
+    cooldowns:[...(p.clock.cooldowns||[]).filter(([i])=>i!==p.position),[p.position,p.retryAt]]};
+   const encoded=c({...ack,sha:hash(ack)});if(ack.cooldowns.length>120||io.bytes(encoded)>8192)return null;
+   try{env.set(root+'c15_clock_ack',encoded);}catch(_){}
+   if(env.get(root+'c15_clock_ack')!==encoded)return null;
+   const next=io.batch(key),stable=v=>{const {inputPins,...rest}=v;return rest;};
+   return same(stable(next),stable(s))?next:null;
+  }));}catch(_){return null;}
+ }
+ function acknowledge(run,t,claim,deferred=false,retryMs=900000,noEntry=null){
+  const ref=ptr('c15_work_ref'),w=workMemo&&same(workMemo.ref,ref)?workMemo.body:_readJointCashRecord734_(env,cfg,ref,'c15-work-734');
+  const {c15RetryAt, ...reviewed}=t;
+  const pos=w.tasks.findIndex(x=>same(x,reviewed));
+  if(pos<0||!same(ref,checked.approval.workRef))throw Error('C15_CLOCK_WORK');
+  const verified=deferred?authority.inspect():null;
+  if(verified?.pending)return;
+  input.lock(()=>{
+   const s=io.batch(key);
+   if(s.pending||!same(JSON.parse(s.raw).body,claim)||!same(ref,ptr('c15_work_ref'))||
+      !same(s.approval,checked.approval.ref)||run.runId!==claim.runId||env.now()>=checked.approval.expiresAt)
+    throw Error('C15_CLOCK_DRIFT');
+   if(noEntry&&(!s.renewalVerified||adapter.pointers(s)!==claim.pointerSha||
+      s.controlSha!==checked.controlSha||env.get(root+'joint_market734_'+t.date)!==null||
+      env.get(root+'archive_day_'+t.date+'_save')!==null||!same(input.getHead(),verified.head)||
+      input.getPending()!==null||hash(verified.source)!==claim.view.sourceSha))throw Error('C15_WAIT_DRIFT');
+   const ack=readClock(ref,w.tasks.length);
+   if(ack.positions.includes(pos))throw Error('C15_CLOCK_DUPLICATE');
+   if(deferred){
+    if(input.getPending()!==null||!same(input.getHead(),verified.head))throw Error('C15_DEFERRED_DRIFT');
+    ack.deferred={position:pos,claimSha:hash(claim),headSha:hash(verified.head),sourceSha:hash(verified.source),sourceGeneration:verified.source.sourceGeneration};
+    if(noEntry)ack.deferred.returnedBeforeJournal=noEntry;
+    if(t.route?.startsWith('C_')){
+     if(!Number.isSafeInteger(retryMs)||retryMs<900000||retryMs>7200000)throw Error('C15_COOLDOWN');
+     const next=Math.min(t.deadline,Math.max(t.earliest,env.now()+retryMs));
+     ack.cooldowns=[...(ack.cooldowns||[]).filter(([i])=>i!==pos),[pos,next]];
+     if(ack.cooldowns.length>120)throw Error('C15_COOLDOWN_CAPACITY');
+    }
+   }else{
+    ack.positions.push(pos);ack.lastClaim=hash(claim);
+    if(ack.deferred?.position===pos)delete ack.deferred;
+    if(ack.cooldowns)ack.cooldowns=ack.cooldowns.filter(([i])=>i!==pos);
+   }
+   const body=c({...ack,sha:hash(ack)});
+   if(io.bytes(body)>8192)throw Error('C15_CLOCK_CAPACITY');
+   try{env.set(root+'c15_clock_ack',body);}catch(_){}
+   if(env.get(root+'c15_clock_ack')!==body)throw Error('C15_CLOCK_UNCERTAIN');
+   if(!deferred)terminalAck=hash(claim);
+  });
+ }
+ // Separate maintenance claim and result never write the financial queue,
+ // journal/source/snapshot, approval, or legacy financial pointers.
+ function claimMaintenance(expected,t,claim){
+  if(!_confirmedC15Nonfinancial734_(t)||claim.windowSha!==t.windowSha||claim.obligationSha!==t.obligationSha||
+     claim.route!==t.route||claim.deadline!==t.deadline||claim.status!=='CLAIMED')return false;
+  return io.tryLock(()=>{
+   const s=io.batch(key),a=checked.approval,now=env.now();
+   if(s.pending||!s.renewalVerified||s.raw!==expected.raw||s.controlSha!==checked.controlSha||
+      adapter.pointers(s)!==claim.pointerSha||!same(s.approval,a.ref)||now>=Math.min(t.deadline,a.expiresAt,checked.controlUntil)||
+      !same(ptr('c15_work_ref'),a.workRef))return false;
+   const old=_confirmedC15MaintenanceStatus734_(s.maintenance?.[t.route],t.route,env.hash,c);
+   // An exact window is attempted once. A lost response cannot authorize a repeat;
+   // independent subsequent reviewed windows may proceed after the prior deadline.
+   if(old?.invalid||old&&(old.windowSha===t.windowSha||old.deadline>now))return false;
+   const out=c({body:claim,sha:hash(claim)}),k=root+'c15_maintenance_'+t.route;
+   if(io.bytes(out)>8192)return false;
+   try{env.set(k,out);}catch(_){}
+   return env.get(k)===out;
+  })===true;
+ }
+ function dispatchMaintenanceLane(run,t,claim){
+  const a=checked.approval,route=_confirmedC15Route734_(env,cfg,t,checked.active,a),k=root+'c15_maintenance_'+t.route;
+  const encoded=c({body:claim,sha:hash(claim)});
+  if(!_confirmedC15Nonfinancial734_(t)||!route||route.mode!==t.route||run.runId!==claim.runId)throw Error('C15_MAINTENANCE_ROUTE');
+  const live=()=>{const s=io.batch(key);return !s.pending&&s.renewalVerified&&s.controlSha===checked.controlSha&&
+    adapter.pointers(s)===claim.pointerSha&&same(s.approval,a.ref)&&s.maintenance?.[t.route]===encoded&&
+    env.now()<Math.min(t.deadline,a.expiresAt,checked.controlUntil);};
+  const note=status=>{try{console.info(JSON.stringify({kind:'C15_MAINTENANCE_OUTCOME',route:t.route,date:t.date,status}));}catch(_){}};
+  const fresh=state();
+  if(fresh.controlSha!==checked.controlSha||!same(fresh.approval,a)||!live()){note('CLAIMED_UNVERIFIED');return;}
+  const result=_dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,{mayStart:io.mayStart,backupHoldReason:hold});
+  const verified=t.route==='C_NH_SESSION'?result?.status==='ok':['DISPLAY_COPY_VERIFIED','DISPLAY_COPY_UNCHANGED'].includes(result?.outcome);
+  const status=verified?'VERIFIED':_confirmedC15ReturnedDeferral734_(route,result)?'DEFERRED':null;
+  if(!status){note('CLAIMED_UNVERIFIED');return;} // unknown remains CLAIMED, never financial DIRTY
+  const saved=io.tryLock(()=>{
+   if(!live()||env.get(k)!==encoded)return false;
+   if(status==='VERIFIED'){
+    // Keep the exact completed occurrence in the existing durable clock
+    // ledger before replacing the per-route sidecar in a later window.
+    // Preserve financial lastClaim/deferred; never mark a held duty complete.
+    const ref=ptr('c15_work_ref'),w=workMemo&&same(workMemo.ref,ref)?workMemo.body:null;
+    if(!w||!same(ref,a.workRef))return false;
+    const {c15RetryAt,c15MaintenanceStatus,...reviewed}=t,pos=w.tasks.findIndex(x=>same(x,reviewed));
+    if(pos<0)return false;
+    const ack=readClock(ref,w.tasks.length);
+    if(!ack.positions.includes(pos)){
+     ack.positions.push(pos);
+     if(ack.cooldowns)ack.cooldowns=ack.cooldowns.filter(([i])=>i!==pos);
+     if(ack.deferred?.position===pos)delete ack.deferred;
+     const ackText=c({...ack,sha:hash(ack)}),ackKey=root+'c15_clock_ack';
+     if(io.bytes(ackText)>8192)return false;
+     try{env.set(ackKey,ackText);}catch(_){}
+     if(env.get(ackKey)!==ackText)return false;
+    }
+   }
+   const next={...claim,status},text=c({body:next,sha:hash(next)});
+   try{env.set(k,text);}catch(_){}
+   return env.get(k)===text;
+  });
+  note(saved===true?status:'CLAIMED_UNVERIFIED');
+ }
+ const io=_confirmedC15GasPorts734_(cfg,plan,{
+  firstBatch:()=>{const f=first;first=null;return f;},hash:env.hash,readVerifiedOwnerApproval(){
+   checked=state();if(checked.plan.targetSha!==plan.targetSha)throw Error('C15_TARGET');
+   return checked.approval;
+  },
+  readVerifiedWork:work,readVerifiedReconciliation:work,commitRollover,commitMaintenanceRecovery,
+  claimMaintenance,dispatchMaintenanceLane,completedForChain:(t,claim)=>terminalAck===hash(claim),
+  pendingReadback(run,a,s){
+   const current=()=>env.now()<Math.min(a.expiresAt,checked.controlUntil)&&ptr('control_ref')?.sha===checked.controlSha&&
+    same(ptr('c15_owner_approval_ref'),a.ref)&&same(ptr('market_source_plan_ref'),a.active)&&
+    same(ptr('rolling_domestic_activation_'+a.active.sha),a.activation);
+   return _confirmedC15Pending734_(input,cfg,s.head,a.finishCommittedPending===true,
+    (v,locked)=>current()&&(locked||state().controlSha===checked.controlSha));
+  },
+  mayStart:ms=>Number.isSafeInteger(ms)&&env.now()+ms<started+330000&&!hold(),
+  phaseBudget(t,a){
+   // Read only the named exact journal for a currently bound joint route.
+   const joint=t.route==='C_JOINT_DATE'&&t.fullRole===false&&t.operation===t.route&&t.costMs===300000;
+   if(!joint||a!==checked.approval||ptr('control_ref')?.sha!==checked.controlSha)return t.costMs;
+   return _confirmedC15PhaseBudget734_(t,env.get(root+'joint_market734_'+t.date));
+  },
+  verifyRoute:(t,a)=>!!_confirmedC15Route734_(env,cfg,t,checked.active,a),
+  verifyCurrentFence(run,t,a,claim){
+   const fresh=state(),v=authority.inspect(),s=io.batch(key);
+   const b=a.jointRecovery;
+   if(b&&!b.recoveryKind&&t.route==='C_JOINT_DATE'&&t.date===b.date&&hash(v.source)===b.sourceSha){
+    // Recheck after the index CAS and immediately before delegation.
+    if(hash(v.head)!==b.headSha||v.head.archiveDay734?.binding?.date===b.date||
+       ['consent','publish','save'].some(k=>env.get(root+'archive_day_'+b.date+'_'+k)!==null)||
+       env.get(root+'joint_market734_'+b.date)!==null)return false;
+   }
+   return fresh.controlSha===checked.controlSha&&same(fresh.approval,a)&&!v.pending&&
+    same(v.head,s.head)&&hash(v.source)===s.sourceSha&&adapter.pointers(s)===claim.pointerSha&&
+    !!_confirmedC15Route734_(env,cfg,t,fresh.active,a);
+  },
+  dispatchApprovedLane(run,t,claim,enter){
+   if(claim.dispatchPhase!=='PREPARED'||typeof enter!=='function')throw Error('C15_DISPATCH_ENTRY');
+   terminalAck=null;const a=checked.approval,route=_confirmedC15Route734_(env,cfg,t,checked.active,a);
+   const live=()=>{
+    const s=io.batch(key);
+    return s.renewalVerified&&!s.pending&&s.controlSha===checked.controlSha&&
+     adapter.pointers(s)===claim.pointerSha&&env.now()<Math.min(t.deadline,a.expiresAt)&&
+     same(JSON.parse(s.raw||'null')?.body??null,claim);
+   };
+   const phases=[];
+   const scopedBudget=ms=>_confirmedC15ScopedBudget734_(env.now(),ms,t.deadline,a.expiresAt,checked.controlUntil,io.mayStart);
+   const trace=(phase,status)=>{if(phases.length<40&&/^JOINT_[A-Z_]{1,40}$/.test(phase)&&['STARTED','RETURNED','FAILED','DEFERRED','SKIPPED_NEGATIVE_NAV','SKIPPED_DOMESTIC_HELD'].includes(status))
+     phases.push([phase,status,env.now()-started]);};
+   const result=_dispatchConfirmedC15Owner734_(cfg,event,run,route,claim,live,{mayStart:scopedBudget,backupHoldReason:hold,trace},()=>{
+    const next=enter();if(next)claim=next;return next;
+   });
+   if(claim.dispatchPhase!=='ENTERED')return result;
+   try{console.info(JSON.stringify({kind:'C15_LOGICAL_OUTCOME',date:t.date,route:t.route,outcome:result?.outcome||result?.status||'NO_WORK',reason:result?.reason&&/^[A-Z0-9_]{1,60}$/.test(result.reason)?result.reason:undefined,
+    missing:_confirmedC15HeldEvidence734_(result),...(route.mode==='C_JOINT_DATE'&&phases.length?{phases}: {})}));}catch(_){}
+   if(route.mode==='C_JOINT_DATE'){
+    // Successful exact joint outcomes require independently re-read saved
+    // row/journal evidence. A known nonwriting wait stays pending; an unknown
+    // or partially committed response remains dirty for reconciliation.
+    const v=authority.inspect();
+    if(v.pending===false){
+     if(result?.date===t.date&&['VERIFIED_READBACK','ALREADY_VERIFIED'].includes(result.outcome)&&
+        _confirmedC15VerifiedTask734_(env,cfg,authority,t,v.source))acknowledge(run,t,claim);
+     else if(_confirmedC15JointProgress734_(env,cfg,t,v,result))
+      acknowledge(run,t,claim,true,result.outcome==='COMMITTED_IMPACT_APPROVAL_REQUIRED'?3600000:900000);
+     // These exact pre-journal returns are observed in this invocation.
+     // An independent STARTED remains the responsibility of its own lane.
+     else if((result?.date===undefined||result.date===t.date)&&
+       ['JOINT_CASH_WAIT_PREVIOUS_IMPACT','JOINT_CASH_HELD_INDEPENDENT_WRITE_UNCERTAIN'].includes(result?.outcome)&&
+       result.writerAttempted!==true&&live()&&env.get(root+'joint_market734_'+t.date)===null)
+      env.withUserLock(()=>acknowledge(run,t,claim,true,900000,result.outcome));
+     else if(result?.date===t.date&&(['C15_EXACT_DATE_WAIT','JOINT_CASH_EVIDENCE_HELD','JOINT_CASH_AWAITING_APPROVED_NAV_DATE'].includes(result.outcome)||
+        result.outcome==='SCHEDULED_BUDGET_DEFERRED'&&['JOINT_CANDIDATE','JOINT_REVIEW'].includes(result.phase)))acknowledge(run,t,claim,true);
+     else if(result?.date===t.date&&(result.outcome==='ADMISSION_HELD_NO_WRITE'||
+        result.outcome==='SCHEDULED_BUDGET_DEFERRED'&&result.phase==='JOINT_PUBLICATION')&&
+        live()&&env.get(root+'joint_market734_'+t.date)===null)
+      env.withUserLock(()=>acknowledge(run,t,claim,true,900000,result.outcome));
+    }
+   }else if(['C_EVALUATE_DATE','C_HISTORY_DATE'].includes(route.mode)){
+    const v=authority.inspect(),job=result?.job,r=job?.receipt;
+    // The coordinator has independently re-read this exact receipt from the
+    // writer; compare its current checkpoint and source again at the C edge.
+    if(v.pending===false&&result?.calculationExecuted===true&&job?.receiptIsCurrent===true&&
+       Array.isArray(r?.dates)&&same(r.dates,[t.date])&&same(r.source,v.source)&&
+       Array.isArray(job.checkpoint)&&job.checkpoint[1]===v.head?.snapshot?.seq&&
+       job.checkpoint[3]===v.source.sourceGeneration&&
+       job.checkpoint[4]===v.source.manifestSha&&_confirmedC15VerifiedEvaluation734_(env,cfg,authority,t,v,input,job.checkpoint[2]))acknowledge(run,t,claim);
+    else if(v.pending===false&&(result?.outcome==='C15_EXACT_DATE_WAIT'&&result.date===t.date||
+       _confirmedC15ReturnedDeferral734_(route,result)))acknowledge(run,t,claim,true);
+   }else if(route.mode==='C_MARKET_DATE'&&result?.outcome==='SOURCE_COLLECTION_CHECKED'){
+    const v=authority.inspect();
+    if(v.pending===false){
+     const incomplete=route.sourceKind==='NAV'?!_confirmedC15NavBatchReadback734_(env,cfg,checked.active,route,result,v.source):!_confirmedC15CloseReplay734_(route,result);
+     const known=(result.jobs||[]).map(j=>j.retryAfter).filter(at=>Number.isSafeInteger(at)&&at>env.now());
+     const delay=known.length?Math.min(7200000,Math.max(900000,Math.min(...known)-env.now())):1200000;
+     acknowledge(run,t,claim,incomplete,delay);
+    }
+   }else if(route.mode==='C_MARKET_DATE'&&result?.outcome==='C15_EXACT_SOURCE_WAIT'){
+    acknowledge(run,t,claim,true);
+   }else if(route.mode==='C_FX_DATE'&&_confirmedC15MaintenanceAck734_(env,cfg,route,result)){
+    acknowledge(run,t,claim);
+   }else if(route.mode==='C_NH_SESSION'&&result?.status==='ok'){
+    acknowledge(run,t,claim);
+   }else if(route.mode==='C_DISPLAY'&&['DISPLAY_COPY_VERIFIED','DISPLAY_COPY_UNCHANGED'].includes(result?.outcome)){
+    acknowledge(run,t,claim);
+   }else if(route.mode==='C_DIVIDEND'&&_confirmedC15MaintenanceAck734_(env,cfg,route,result)){
+    acknowledge(run,t,claim);
+   }else if(route.mode==='C_DIVIDEND'&&result?.outcome==='DIVIDEND_BUDGET_DEFERRED'&&result.historyWritten===false){
+    acknowledge(run,t,claim,true);
+   }else if(route.mode==='REVIEWED_INBOX_ONLY'&&result?.outcome==='SOURCE_COLLECTION_CHECKED'){
+    // An explicit returned result with absent/negative/unreplayed NAV is
+    // retryable under the same bounded grant, never a completed clock slot.
+    const v=authority.inspect();
+    if(v.pending===false)acknowledge(run,t,claim,!_confirmedC15NavBatchReadback734_(env,cfg,checked.active,route,result,v.source));
+   }else if(_confirmedC15ReturnedDeferral734_(route,result))
+    acknowledge(run,t,claim,true);
+   else if(result&&typeof result.outcome==='string'&&result.automaticResumeRequired!==true&&
+      !/UNCERTAIN|PENDING|ERROR|FAILED|UNVERIFIED|DEFERRED|HELD|BUSY/.test(result.outcome)&&
+      (route.mode==='REGULAR'||['SOURCE_COLLECTION_CHECKED','KMB_JOINT_RAW_RETAINED','NON_COLLECTION_DAY'].includes(result.outcome)))
+    acknowledge(run,t,claim);
+   return result;
+  }
+ });
+ adapter=_makeConfirmedC15Adapter734_(cfg,plan,io);
+ return adapter.scheduled(event);
+}

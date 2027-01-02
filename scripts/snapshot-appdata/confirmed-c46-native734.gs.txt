@@ -1,0 +1,1231 @@
+// Private candidate only. No bootstrap on missing configuration, no timer creation.
+function _c46NativeRouteStore734_(cfg,roles){
+ const c=_confirmedInputCanonical_,props=PropertiesService.getScriptProperties();
+ // One project key across releases. An epoch-specific key could admit two Writers.
+ const key='portfolio_c46_operating_route_v1';
+ if(!cfg?.projectId||cfg.projectId!==ScriptApp.getScriptId())throw Error('C46_ROUTE_PROJECT');
+ const names={DISPATCH:'runConfirmedC15Dispatcher734',BACKUP:'runConfirmedPortableBackup2230',CONTROL:'ownerRefreshSingleWriterClock734'};
+ // A physical change is allowed only behind an explicit, quiescent intent.
+ // In RESTORING a newly created UID is observable, never runnable.
+ function inventory(s,physical){
+  const phase=s?.inventory?.phase??'ATTACHED',seen={};
+  const fail=()=>{throw Error('C46_ROUTE_INVENTORY')};
+  if(!['ATTACHED','RETIRING','RETIRED','RESTORING','RESTORED'].includes(phase)||
+    (phase!=='ATTACHED'&&phase!=='RESTORED'&&s?.mode!=='C46')||
+    (s?.inventory&&(!/^[a-f0-9]{64}$/.test(s.inventory.grantSha)||s.inventory.phase==='ATTACHED')))fail();
+  for(const t of physical){
+   const role=Object.keys(names).find(k=>names[k]===t.handler);
+   if(!role||seen[role]||!t.uid||t.eventType!=='CLOCK'||t.source)fail();
+   seen[role]=t.uid;
+  }
+  if(!seen.DISPATCH||!seen.BACKUP||seen.DISPATCH!==roles.DISPATCH||seen.BACKUP!==roles.BACKUP||
+    new Set(Object.values(seen)).size!==physical.length)fail();
+  if(phase==='RETIRED'&&seen.CONTROL||phase==='RETIRING'&&seen.CONTROL&&seen.CONTROL!==roles.CONTROL||
+    ['ATTACHED','RESTORED'].includes(phase)&&(!seen.CONTROL||seen.CONTROL!==(s?.roles??roles).CONTROL))fail();
+  return seen;
+ }
+ const start=JSON.parse(props.getProperty(key)||'null');
+ const observed=inventory(start,_snapshotGasOwnerTriggerInventory_());
+ function read(){
+  const raw=props.getProperty(key),s=JSON.parse(raw||'null');
+  if(c(s?.inventory??null)!==c(start?.inventory??null)||!s||c(s)!==raw||s.projectId!==cfg.projectId||s.epoch!==cfg.epoch||s.candidateSha!==cfg.candidateSha||c(s.roles)!==c(roles))
+   throw Error('C46_ROUTE_UNBOUND');
+  return s;
+ }
+ // On rare mode changes only, pin the whole local store before reviewing
+ // the owner grant. This includes the legacy approval, candidate index,
+ // lease, both financial heads and any retained pointers. Never log it.
+ let fence=null;
+ function pin(authority){
+  fence=null;
+  if(!Number.isSafeInteger(authority?.until)||authority.until<=Date.now())return false;
+  const all=props.getProperties();
+  for(const role of ['DISPATCH','BACKUP']){
+   const lease=all['portfolio_c4_'+cfg.epoch+'_c45_run_'+role];
+   if(lease!==undefined&&JSON.parse(lease)?.state!=='CLOSED')return false;
+  }
+  fence={until:authority.until,expected:c(all)};return true;
+ }
+ function cas(before,next,guard=null){
+  const expected=c(before),text=c(next);
+   const legacyClaimOnly=before.mode==='LEGACY'&&next.mode==='LEGACY'&&next.revision===before.revision&&
+   c({...before,claims:next.claims})===text;
+  if(!legacyClaimOnly&&next.revision!==before.revision+1||Utilities.newBlob(text).getBytes().length>8000)return false;
+  const changing=before.mode!==next.mode||c(before.inventory??null)!==c(next.inventory??null);
+  if(changing){
+    const physical=_snapshotGasOwnerTriggerInventory_();
+    if(c(inventory(before,physical))!==c(observed)||c(inventory(next,physical))!==c(observed))return false;
+  }
+  const lock=LockService.getScriptLock();if(!lock.tryLock(100))return false;
+  try{
+   if(c(read())!==expected||guard&&guard()!==true)return false;
+   if(changing||guard){
+    const f=fence;fence=null;
+    if(!f||c(props.getProperties())!==f.expected||Date.now()>=f.until)return false;
+   }
+   // A delayed acknowledgement is not a reason to repeat a callback.
+   try{props.setProperty(key,text)}catch(e){if(props.getProperty(key)!==text)throw e;}
+   return props.getProperty(key)===text;
+  }finally{lock.releaseLock();}
+ }
+ function limitFence(until){
+  if(!fence||!Number.isSafeInteger(until)||until<=Date.now()||c(props.getProperties())!==fence.expected)return false;
+  fence.until=Math.min(fence.until,until);return true;
+ }
+ return {read,cas,pin,limitFence,observed,now:()=>Date.now()};
+}
+
+// Per-invocation locator cache only. A cache miss forces full storage readback.
+// Never used as a durable backup ACK or as a substitute for independent restore.
+function _c46NativeProofPort734_(cfg){
+ const saved=new Map(),c=_confirmedInputCanonical_;
+ return {readProofs:refs=>refs.map(r=>saved.get(c(r))).filter(Boolean).map(p=>JSON.parse(p)),
+  commitProof(p){
+   if(!p?.ref||p.sha!==p.ref.sha||!p.externalId||!p.version||!p.folder||p.folder!==cfg.externalFolderId)return false;
+   const key=c(p.ref);if(saved.size>=64&&!saved.has(key))saved.delete(saved.keys().next().value);
+   saved.set(key,c(p));return saved.get(key)===c(p);
+  }};
+}
+
+// Native receipt identity is independent of backup membership. Read each
+// immutable object once, even if several retained results share one raw file.
+function _c46ReadRetained734_(legacyCfg,evidence,options){
+ if(options)return _c46RetainedPreflight734_(legacyCfg,evidence,options);
+ const c=_confirmedInputCanonical_,objects=new Map(),ids=new Map(),seen=new Set(),out=[];
+ function get(ref){
+  const kind=_confirmedPortableEvidenceKind734_(legacyCfg,ref),old=objects.get(ref.sha);
+  if(old&&old.identity!==c(ref)||ids.has(ref.id)&&ids.get(ref.id)!==ref.sha)throw Error('C46_PIN_COLLISION');
+  if(old)return old;
+  const file=evidence.read(ref);
+  if(file?.name!==ref.name)throw Error('C46_PIN_NAME');
+  const {v}=_confirmedPortableEvidenceBody734_(legacyCfg,ref,file.text,evidence);
+  const x={identity:c(ref),kind,rawSha:v.meta?.rawSha};
+  if(kind!=='market-raw')x.value=v;
+  ids.set(ref.id,ref.sha);objects.set(ref.sha,x);return x;
+ }
+ for(const {jobSha,ref} of evidence.pendingMarketReceipts){
+  if(!/^[a-f0-9]{64}$/.test(jobSha))throw Error('C46_PIN_JOB');
+  if(seen.has(c([jobSha,ref])))continue;
+  seen.add(c([jobSha,ref]));
+  const {kind,value:v}=get(ref);
+  if(!_confirmedEvidenceReceiptBinding734_(kind,v,ref,jobSha,evidence))throw Error('C46_PIN_BINDING');
+  const raw=[];
+  if(kind==='market-source-result')for(const entry of v.result.retained??[]){
+   const r=JSON.parse(entry.ref),x=get(r);
+   if(x.kind!=='market-raw'||x.rawSha!==entry.rawSha)throw Error('C46_PIN_RAW');
+   raw.push([r,x.rawSha]);
+  }
+  const type=_confirmedEvidenceReceiptOnly734_(kind,v)?'RESULT_ONLY':kind==='market-source-result'?'RETAINED':'STANDALONE';
+  out.push({jobSha,ref,type,raw});
+ }
+ return out;
+}
+
+// Financial commit and independent backup use the same physical C4 control.
+// The inner run lease and the outer claim must both be live at the actual CAS.
+function _c46NativeFinancial734_(cfg,roles,route,transport,checks){
+ const props=PropertiesService.getScriptProperties(),base='portfolio_c4_'+cfg.epoch+'_',key=base+'control';
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hash=transport.hash;
+ const bytes=t=>Utilities.newBlob(t).getBytes().length;
+ let storage,run=null;
+ function read(r){
+  const t=storage.readLocal(r),x=JSON.parse(t);
+  if(hash(t)!==r.sha||x.kind!==r.kind||x.epoch!==cfg.epoch||c(x)!==t)throw Error('C46_FINANCIAL_READ');
+  return x.body;
+ }
+ function readControl(){
+  const current=JSON.parse(props.getProperty(key)??'null');
+  if(current||!cfg.transferBase)return current;
+  throw Error('C46_BASE_DRIFT');
+ }
+ function live(role){
+  if(!run||run.role!==role||run.uid!==roles[role]||run.expires<=Date.now())return false;
+  const s=route.read(),raw=props.getProperty(base+'c45_run_'+role);
+  if(s.mode!=='C46'||!s.binding||!run.outer||s.claims[role]?.id!==run.outer||!raw)return false;
+  const {outer,...lease}=run;
+  return c(lease)===raw&&lease.state==='ACTIVE'&&lease.epoch===cfg.epoch;
+ }
+ function casControl(a,b){
+  const role=same(a.head,b.head)?'BACKUP':'DISPATCH',text=c(b);
+  if(bytes(text)>8000||!live(role)||checks.verifyFinancialFence(role,a,b,run)!==true)return false;
+  const lock=LockService.getScriptLock();if(!lock.tryLock(100))return false;
+  try{
+   const old=readControl();
+   if(!live(role)||!same(old??{schema:'C4_CONTROL_V1',head:null,backed:null,sweep:null,backedReceipt:null},a)||
+     checks.verifyLocalFence(role,run)!==true||Date.now()>=run.expires)return false;
+   if(role==='DISPATCH'&&run.exposure){
+    const k=base+'c45_effect',intent=c({token:run.token,claim:run.outer,base:a.head,next:b.head});
+    if(bytes(intent)>4000)return false;
+    props.setProperty(k,intent);
+    if(props.getProperty(k)!==intent||!live(role)||checks.verifyLocalFence(role,run)!==true)return false;
+   }
+   try{props.setProperty(key,text)}catch(e){if(props.getProperty(key)!==text)throw e;}
+   return props.getProperty(key)===text;
+  }finally{lock.releaseLock();}
+ }
+ const ctrl=_makeC4Control734_({hash,bytes,readControl,casControl,readCommit:read,readPage:read,
+  putPage:body=>{
+   if(!live('BACKUP'))throw Error('C46_PAGE_FENCE');
+   const text=c({epoch:cfg.epoch,kind:'backupQueue',body});
+   return storage.ensureLocal({kind:'backupQueue',sha:hash(text)},text).ref;
+  },
+  verifyCommitScope:(a,b,s)=>live('DISPATCH')&&read(b).workSha===s.workSha&&checks.verifyCommitScope(a,b,s)===true
+ },{pageSize:8,requireReceipt:true,windows:true});
+ storage=_makeC4Backup734_(transport,ctrl,{...cfg,windows:true,cacheReadBytes:2000000});
+ return {...checks,...storage,readHead:ctrl.readHead,commitHead:ctrl.commitHead,
+  bindRun(lease,id){run=lease?{...lease,outer:id}:null;storage.beginInvocation();}};
+}
+
+function _c46ValidateUnboundLegacy734_(props,role,event){
+ const cfg=JSON.parse(props.getProperty('confirmed_install_config_v1')||'null');
+ const roles={DISPATCH:'runConfirmedC15Dispatcher734',BACKUP:'runConfirmedPortableBackup2230',CONTROL:'ownerRefreshSingleWriterClock734'};
+ if(!cfg||cfg.projectId!==ScriptApp.getScriptId()||!roles[role]||!event?.triggerUid)throw Error('C46_OWNER_INPUTS_REQUIRED');
+ const renewal=JSON.parse(props.getProperty('confirmed_install_'+cfg.epoch+'_renew_uid_734')||'null');
+ const expected=role==='CONTROL'?renewal?.uid:cfg.triggers?.[roles[role]]?.uid;
+ if(!expected||expected!==event.triggerUid||role==='CONTROL'&&['epoch','projectId','cloudAppId'].some(k=>renewal[k]!==cfg[k]))
+  throw Error('C46_OWNER_UID');
+}
+function _c46UnboundLegacyClear734_(all){
+ return !['DISPATCH','BACKUP','CONTROL'].some(r=>all['portfolio_c46_unbound_legacy_claim_'+r]!==undefined);
+}
+
+// Exact source verification is separate from the existing C15 economic
+// consumer SHA. Partial hook installation does not authorize a cutover.
+function _c46VerifiedTransitionHooks734_(env,roles){
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),ok=(x,k)=>{if(!x)throw Error('C46_HOOK_'+k)};
+ ok(typeof _c46TransitionHookManifest734_==='function'&&typeof _c46LegacyDispatcherSource734_==='function'&&typeof _c46TransitionHookRuntimeSha734_==='function','MISSING');
+ const p=_c46TransitionHookManifest734_(),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const handlers={DISPATCH:[typeof runConfirmedC15Dispatcher734==='function'?runConfirmedC15Dispatcher734:null,typeof _c46OriginalDISPATCH734_==='function'?_c46OriginalDISPATCH734_:null,'runConfirmedC15Dispatcher734'],
+  BACKUP:[typeof runConfirmedPortableBackup2230==='function'?runConfirmedPortableBackup2230:null,typeof _c46OriginalBACKUP734_==='function'?_c46OriginalBACKUP734_:null,'runConfirmedPortableBackup2230'],
+  CONTROL:[typeof ownerRefreshSingleWriterClock734==='function'?ownerRefreshSingleWriterClock734:null,typeof _c46OriginalCONTROL734_==='function'?_c46OriginalCONTROL734_:null,'ownerRefreshSingleWriterClock734']};
+ ok(p?.schema==='C46_EXACT_HOOK_BUNDLE_V1'&&hex(p.runtimeSha)&&hex(p.consumerSha)&&hex(p.consumerOriginalSha)&&
+  _c46TransitionHookRuntimeSha734_(env.hash)===p.runtimeSha&&
+  env.hash(String(_ownerC46Runtime734_)+'\nfunction _c46Callback734_(role,event,legacy){return _ownerC46Runtime734_().callback(role,event,legacy);}\n')===p.runtimeSha,'RUNTIME');
+ const consumer=String(_rollingPublicationConsumerSha734_),old="typeof runConfirmedC15Dispatcher734==='function'?runConfirmedC15Dispatcher734:'C15_ENTRY_MISSING'",next="_c46LegacyDispatcherSource734_(hash)";
+ ok(env.hash(consumer)===p.consumerSha&&consumer.split(next).length===2&&env.hash(consumer.replace(next,old))===p.consumerOriginalSha,'CONSUMER');
+ for(const role of Object.keys(handlers)){
+  const [fn,original,name]=handlers[role],v=p.callbacks?.[role],privateName='_c46Original'+role+'734_';
+  const wrapper='function '+name+'(event){return _c46Callback734_("'+role+'",event,'+privateName+');}';
+  ok(fn&&original&&v?.name===name&&v.privateName===privateName&&String(fn)===wrapper&&env.hash(wrapper)===v.wrapperSha&&
+   env.hash(String(original))===v.renamedSha&&env.hash(String(original).replace('function '+privateName+'(','function '+name+'('))===v.originalSha,'CALLBACK');
+ }
+ ok(env.hash(_c46LegacyDispatcherSource734_(env.hash))===p.callbacks.DISPATCH.originalSha,'LEGACY_CONSUMER');
+ return {manifestSha:h(p),roles,maximumLegacyExecutionMs:360000,executionAuthorized:false};
+}
+function _c46HookQuiescence734_(hooks,approvedAt,now){
+ return hooks?.maximumLegacyExecutionMs===360000&&Number.isSafeInteger(approvedAt)&&Number.isSafeInteger(now)&&
+  now>=approvedAt+hooks.maximumLegacyExecutionMs;
+}
+
+// Only a reviewed private binding may supply the policy/contract inputs.
+// Missing bootstrap, invalid inventory or an uncertain claim never falls back.
+function _c46Callback734_(role,event,original){
+ if(typeof _c46ReviewedOwnerInputs734_!=='function')throw Error('C46_OWNER_INPUTS_REQUIRED');
+ const start=Date.now(),props=PropertiesService.getScriptProperties();
+ // Installation may be partial and the passive route may not yet exist.
+ // Claim the unbound invocation under the same ScriptLock used to seed
+ // the route; release before calling any legacy code that takes its own lock.
+ const routeKey='portfolio_c46_operating_route_v1',unboundKey='portfolio_c46_unbound_legacy_claim_'+role;
+ if(props.getProperty(routeKey)===null){
+  const lock=LockService.getScriptLock();if(!lock.tryLock(100))return {status:'BUSY_OR_HELD'};
+  let claimed=false,id=null;
+  try{
+   if(props.getProperty(routeKey)===null){
+    _c46ValidateUnboundLegacy734_(props,role,event);
+    const old=JSON.parse(props.getProperty(unboundKey)||'null');
+    if(old&&(!Number.isSafeInteger(old.startedAt)||old.uid!==event.triggerUid||start-old.startedAt<360000))return {status:'BUSY_OR_HELD'};
+    id=JSON.stringify({uid:event.triggerUid,startedAt:start});
+    props.setProperty(unboundKey,id);if(props.getProperty(unboundKey)!==id)throw Error('C46_UNBOUND_CLAIM');
+    claimed=true;
+   }
+  }finally{lock.releaseLock();}
+  if(claimed){
+   try{return original(event)}
+   finally{
+    if(lock.tryLock(100))try{if(props.getProperty(routeKey)===null&&props.getProperty(unboundKey)===id)props.deleteProperty(unboundKey)}finally{lock.releaseLock()}
+   }
+  }
+ }
+ const input=_c46ReviewedOwnerInputs734_(role,event,start);
+ if(input.inert)return {status:'INERT'};
+ const {cfg,legacyCfg,host,deadline,store,state,hash}=input;
+ if(state){
+  // Keep C15's real UID, renewal and original authority checks. A thrown
+  // callback leaves its durable claim in place. Returning only proves that
+  // this invocation ended, never that any financial write succeeded.
+  if(state.claims[role])return {status:'BUSY_OR_HELD'};
+  const id=hash([state.revision,state.mode,role,event.triggerUid,start]);
+  const claims={...state.claims,[role]:{id,startedAt:start}};
+  if(!store.cas(state,{...state,claims}))return {status:'BUSY_OR_HELD'};
+  const result=original(event);
+  const properties=PropertiesService.getScriptProperties();
+  if(properties.getProperty('confirmed_input_v1_'+legacyCfg.epoch+'_pending')!==null||
+    /UNCERTAIN|UNKNOWN/.test(String(result?.status??'')+' '+String(result?.outcome??'')))return {status:'CLOSE_HELD'};
+  for(let i=0;i<3;i++){
+   const s=store.read();
+   if(!['LEGACY','DRAINING'].includes(s.mode)||s.claims[role]?.id!==id)break;
+   const left={...s.claims};delete left[role];
+   if(store.cas(s,{...s,claims:left,revision:s.mode==='LEGACY'?s.revision:s.revision+1}))return result;
+  }
+  return {status:'CLOSE_HELD'};
+ }
+ const deny=()=>false;
+ const route=_makeC46OperatingRoute734_({...input.storage,hash:input.hashText,verifyTransition:deny,
+  checkPrepared:deny,verifyRollback:deny,legacy(){throw Error('C46_OWNER_ROUTE_CHANGED')},
+  candidate(r,e,d,b,id){
+   if(r!==role||_confirmedInputCanonical_(b)!==_confirmedInputCanonical_(input.binding))throw Error('C46_BINDING_CHANGED');
+   const result=host.run({...e,role:r},d,id);
+   return {result,closeProof:{id,token:result.token}};
+  },
+  verifyClosed(s,r,a,proof){
+   const raw=PropertiesService.getScriptProperties().getProperty('portfolio_c4_'+cfg.epoch+'_c45_run_'+r);
+   if(!raw||proof?.id!==a.id||!proof.token)return false;
+   const {checksum,...v}=JSON.parse(raw);
+   return v.schema==='C46_RUN_LEASE_V1'&&v.outerClaim===a.id&&v.role===r&&v.uid===event.triggerUid&&v.epoch===cfg.epoch&&v.token===proof.token&&(v.state==='CLOSED'||v.state==='REVOKED'&&input.revoked===checksum)&&
+    checksum===input.hashText(_confirmedInputCanonical_(v));
+  }
+ },{...cfg,roles:input.roles});
+ // A finally-closed inner lease survives a lost outer close ACK. It proves
+ // execution ended, never that the financial commit was accepted.
+ const orphan=input.storage.read().claims[role];
+ if(orphan){
+  const last=JSON.parse(PropertiesService.getScriptProperties().getProperty('portfolio_c4_'+cfg.epoch+'_c45_run_'+role)||'null');
+  if(!route.close(role,orphan.id,{id:orphan.id,token:last?.token}))return {status:'BUSY_OR_HELD'};
+ }
+ const result=route.run(role,event,deadline);
+ return result.status==='EXECUTED'?result.outcome.result:{status:result.status};
+}
+
+// Owner-only, metadata CAS only. Never creates/deletes triggers. Each edge
+// requires a separately pinned immutable approval for this exact revision.
+function _c46InventoryTransition734_(cfg,legacyCfg){
+ const c=_confirmedInputCanonical_,env=_confirmedInstalledOwnerGasEnv734_(),h=v=>env.hash(c(v));
+ const held=reason=>({status:'HELD',reason});
+ const route=JSON.parse(env.get('portfolio_c46_operating_route_v1')||'null');
+ if(!route||route.mode!=='C46'||!route.binding||Object.keys(route.claims).length||
+  cfg.projectId!==legacyCfg.projectId||c(legacyCfg)!==c(JSON.parse(env.get('confirmed_install_config_v1')||'null')))return held('ROUTE');
+ const store=_c46NativeRouteStore734_(cfg,route.roles),seen=store.observed;
+ if(c(store.read())!==c(route))return held('CHANGED');
+ const phase=route.inventory?.phase??'ATTACHED';
+ const key='confirmed_install_'+legacyCfg.epoch+'_c46_inventory_approval_ref';
+ const ref=JSON.parse(env.get(key)||'null');
+ if(!ref)return held('NO_APPROVAL');
+ const grant=_readJointCashRecord734_(env,legacyCfg,ref,'c46-inventory-approval-734');
+ const next=grant.to,allowed={ATTACHED:['RETIRING'],RETIRING:['RETIRED','RESTORED'],
+  RETIRED:['RESTORING'],RESTORING:['RESTORED','RETIRED'],RESTORED:['RETIRING']};
+ const now=env.now();
+ if(!Object.hasOwn(allowed,phase)||!allowed[phase].includes(next)||grant.from!==phase||grant.scope!=='C46_EXACT_INVENTORY_ONLY'||
+  grant.ownerApproved!==true||!grant.approvalReceipt||grant.routeSha!==h(route)||c(grant.observed)!==c(seen)||
+  !Number.isSafeInteger(grant.approvedAt)||!Number.isSafeInteger(grant.until)||grant.approvedAt<=0||
+  grant.approvedAt>now||grant.until<=now||!store.pin(grant)||c(JSON.parse(env.get(key)||'null'))!==c(ref))
+  return held('GRANT');
+ if((next==='RETIRED'||next==='RESTORING')&&seen.CONTROL||
+    (next==='RETIRING'||next==='RESTORED')&&!seen.CONTROL)return held('PHYSICAL_READBACK');
+ const inventory={phase:next,grantSha:ref.sha,previousRouteSha:grant.routeSha,previousControl:route.roles.CONTROL};
+ if(next==='RESTORED'){
+  // Newly created clocks have new UIDs. The old registry and expired control
+  // cannot authorize the replacement. Verify actual schedule and readiness.
+  const state=_confirmedC15OwnerState734_(env,legacyCfg,_makeConfirmedInstalledOwnerPorts_(env),_snapshotGasOwnerTriggerInventory_());
+  if(state.approval.ref.sha!==grant.recoveryApprovalSha||state.controlSha!==grant.controlSha||
+    state.controlUntil<=env.now()||state.approval.expiresAt<=env.now())return held('RECOVERY');
+  inventory.recoveryApprovalSha=state.approval.ref.sha;inventory.controlSha=state.controlSha;
+ }
+ const updated={...route,roles:next==='RESTORED'?seen:route.roles,inventory,revision:route.revision+1};
+ return {status:store.cas(route,updated)?next:'RETRY'};
+}
+
+// Read the owner's pinned records. No approval creation or consumption.
+// Configuration never contains executable functions. The private installation
+// supplies the reviewed business methods, not serialized provider code.
+function _c46ReviewedOwnerInputs734_(role,event,start){
+ const props=PropertiesService.getScriptProperties(),c=_confirmedInputCanonical_;
+ const fail=k=>{throw Error('C46_OWNER_'+k)};
+ const raw=props.getProperty('portfolio_c46_operating_route_v1');
+ if(!raw)fail('INPUTS_REQUIRED');
+ const state=JSON.parse(raw),legacyCfg=JSON.parse(props.getProperty('confirmed_install_config_v1')||'null');
+ if(state?.schema!=='C46_SINGLE_ROUTE_V1'||!['LEGACY','DRAINING','C46'].includes(state.mode)||
+    !Number.isSafeInteger(state.revision)||state.revision<0||!state.claims||
+    !/^[a-f0-9]{64}$/.test(state.candidateSha)||!legacyCfg||state.projectId!==legacyCfg.projectId||legacyCfg.projectId!==ScriptApp.getScriptId()||
+    !['DISPATCH','BACKUP','CONTROL'].includes(role)||!event?.triggerUid||event.triggerUid!==state.roles?.[role]||
+    state.roles.DISPATCH!==legacyCfg.triggers?.runConfirmedC15Dispatcher734?.uid||
+    state.roles.BACKUP!==legacyCfg.triggers?.runConfirmedPortableBackup2230?.uid)fail('UID');
+ const store=_c46NativeRouteStore734_(state,state.roles);
+ if(c(store.read())!==raw)fail('DRIFT');
+ if(state.mode==='DRAINING'||['RETIRING','RESTORING'].includes(state.inventory?.phase)||
+   state.mode==='C46'&&role==='CONTROL')return {inert:true};
+ const env=_confirmedInstalledOwnerGasEnv734_(),hash=v=>env.hash(c(v));
+ const prefix='confirmed_install_'+legacyCfg.epoch+'_';
+ if(state.mode==='LEGACY'){
+  if(state.binding!==null||state.inventory&&state.inventory.phase!=='RESTORED')fail('LEGACY');
+  const renewal=JSON.parse(env.get(prefix+'renew_uid_734')||'null');
+  if(renewal?.uid!==state.roles.CONTROL||['projectId','cloudAppId','epoch'].some(k=>renewal[k]!==legacyCfg[k]))fail('CONTROL_UID');
+  return {state,store,legacyCfg,hash};
+ }
+ if(state.mode!=='C46'||!state.binding)fail('MODE');
+ const {key,pin,rec,cfg,base,index,control,lease,now,saveReserveMs,hardEnd}=
+  _c46ExecutionRelease734_(env,legacyCfg,store,state,start);
+ if(state.transferSha){
+  const hooks=_c46VerifiedTransitionHooks734_(env,state.roles);
+  if(!rec.hookProof||c(rec.hookProof.hooks)!==c(hooks)||!_c46HookQuiescence734_(hooks,rec.hookProof.observedAt,env.now()))fail('HOOK_BINDING');
+ }
+ const installed=_makeConfirmedInstalledOwnerPorts_(env);
+ if(!installed?.operatingIo||installed.cfg?.projectId!==ScriptApp.getScriptId())fail('INSTALLATION_UNBOUND');
+ if(typeof installed.ownerIo?.c46!=='function'||c(installed.cfg)!==c(legacyCfg))fail('PRIVATE_BUSINESS_PORTS_REQUIRED');
+ const host=installed.ownerIo.c46(rec,state,control,pin);
+ // A revoked lease is not a completion receipt. Only reclaim its execution
+ // capability. Resume from the independently validated backup cursor.
+ let revoked=null;
+ const dispatch=role==='DISPATCH';
+ if(state.claims[role]&&cfg.idBinding?.schema==='C46_FIXED_ID_V2'&&
+   (dispatch?cfg.idBinding.revokeDispatch===true:role==='BACKUP'&&cfg.idBinding.revokeBackup===true)){
+  const k=base+'run_'+role,old=env.get(k),prior=JSON.parse(old||'null');
+  if(prior&&['ACTIVE','REVOKED'].includes(prior.state)){
+   const {checksum,...v}=prior,scope=hash([cfg.projectId,cfg.candidateSha,cfg.epoch,cfg.externalFolderId,cfg.idBinding]);
+   const grant=_c46NativeTerms734_(env,legacyCfg,rec,state,control).current;
+   if(v.schema==='C46_RUN_LEASE_V1'&&v.epoch===cfg.epoch&&v.role===role&&v.uid===event.triggerUid&&
+    v.outerClaim===state.claims[role].id&&v.fixedScope===scope&&c(prior)===old&&checksum===hash(v)&&
+    Number.isSafeInteger(v.expires)&&v.expires<=now&&Number.isSafeInteger(v.revision)&&v.revision>=0&&
+    /^[a-f0-9]{64}$/.test(v.token)&&grant.operations.includes(role)&&grant.from<=now&&grant.until>now){
+    const financeKey='portfolio_c4_'+cfg.epoch+'_control',finance=env.get(financeKey),effect=dispatch?env.get(base+'effect'):null;
+    // Reclaim execution only. Exact outstanding attempts stay in the day index.
+    function reconciled(){
+     if(!dispatch)return true;
+     if(!['LOCAL','PROVIDER'].includes(v.exposure)||v.releaseSha!==env.hash(pin)||!v.baseHead||!finance)return false;
+     const ctrl=JSON.parse(finance),head=ctrl.head;
+     if(ctrl.schema!=='C4_CONTROL_V1'||!head||!grant.operations.includes('FINANCE'))return false;
+     const transport=_makeC4GasStorageTransport734_(cfg,{readProofs:()=>[],commitProof:()=>false,
+      beforeCreate:()=>false,generation:()=>null});
+     const storage=_makeC4Storage734_(transport,cfg);
+     function read(ref){
+      const name='portfolio-c4-'+cfg.epoch+'-'+ref.kind+'-'+ref.sha+'.json';
+      const q=transport.findExact(name,'appDataFolder');
+      if(!q.complete||q.files.length!==1||q.files[0].id!==ref.id)fail('REVOKE_REF');
+      return JSON.parse(storage.readLocal(ref,true)).body;
+     }
+     if(v.exposure==='PROVIDER'){
+      const o=v.observation,allowed=cfg.idBinding.isolateReads;
+      if(!o||!Array.isArray(allowed)||!Array.isArray(o.sources)||!o.sources.includes(o.source)||
+       !o.sources.every(s=>allowed.includes(s)&&['NH','KOFIA','KMB'].includes(s))||
+       !grant.operations.includes('SOURCE')||o.grantSha!==grant.refSha||o.day?.kind!=='sourceReceipt'||
+       !Number.isSafeInteger(o.limit)||o.limit>v.expires||o.limit>now||!Number.isSafeInteger(o.count)||o.count<1||o.count>32)return false;
+      const before=read(o.day),idx=read(index.index);
+      if(before.schema!=='C45_DAY_V1'||before.date!==o.date||before.planSha!==o.planSha||
+       before.generation!==o.generation||idx.schema!=='C45_INDEX_V1')return false;
+      const group=before.items.filter(i=>i.attempt?.runToken===v.token&&i.attempt.outerClaim===v.outerClaim&&
+       i.attempt.expires===o.limit&&i.spec.source===o.source&&i.state==='RECONCILE');
+      if(group.length!==o.count||hash(group.map(i=>[i.key,i.attempt.id]).sort())!==o.attemptsSha)return false;
+      const months=idx.months.filter(m=>m.month===o.date.slice(0,7));if(months.length!==1)return false;
+      const month=read(months[0].ref),days=month.days.filter(d=>d.date===o.date);
+      if(month.schema!=='C45_MONTH_V1'||month.month!==months[0].month||days.length!==1)return false;
+      const current=c(days[0].ref)===c(o.day)?before:read(days[0].ref);
+      if(current.schema!==before.schema||current.date!==o.date||current.planSha!==o.planSha||
+       current.inputStamp!==before.inputStamp||current.generation!==o.generation)return false;
+      for(const i of group){
+       const matches=current.items.filter(j=>j.key===i.key),j=matches[0];
+       if(matches.length!==1||c(i.spec)!==c(j.spec)||j.seq!==i.seq||i.spec.date!==o.date||
+        i.spec.sourceDate!==o.date||i.spec.session!=='OPEN'||i.attempt.id!==hash([cfg.epoch,i.key,o.generation,i.seq])||
+        i.key!==hash([i.spec.asset,o.source,o.date,i.spec.classId??null,i.spec.contractSha,i.spec.calendarSha]))return false;
+       // An unresolved observation must never become an unclaimed READY item.
+       if(j.attempt){if(c(j.attempt)!==c(i.attempt)||!['RECONCILE','BLOCKED'].includes(j.state))return false}
+       else if(!['VERIFIED','BLOCKED','WAIT_UNTIL'].includes(j.state)||j.state==='VERIFIED'&&!j.proof)return false;
+      }
+     }
+     const m=read(head);
+     if(head.kind!=='monthCommit'||!m.published||!m.display||read(m.display).date!==m.date)return false;
+     if(c(head)===c(v.baseHead))return true;
+     if(effect!==c({token:v.token,claim:v.outerClaim,base:v.baseHead,next:head}))return false;
+     if(!m.previous||c(m.previous)!==c(v.baseHead)||!m.workSha||!m.sourceRefs?.length)return false;
+     const prior=read(v.baseHead);
+     return prior.date<m.date&&prior.workSha!==m.workSha;
+    }
+    if(reconciled()){
+    const lock=LockService.getScriptLock();
+    if(lock.tryLock(100))try{
+     if(env.get(k)===old&&env.get(key)===pin&&c(store.read())===raw&&env.get(base+'control')===c(control)&&
+      env.get(base+'index')===c(index)&&(!dispatch||env.get(financeKey)===finance&&env.get(base+'effect')===effect)&&env.now()<Math.min(grant.until,hardEnd)){
+      const body=v.state==='ACTIVE'?{...v,state:'REVOKED',revision:v.revision+1,revokedAt:now,priorSha:checksum}:v;
+      const text=c({...body,checksum:hash(body)});
+      if(v.state==='ACTIVE')props.setProperty(k,text);
+      if(env.get(k)===text&&body.revokedAt>=v.expires&&body.revokedAt<=now&&/^[a-f0-9]{64}$/.test(body.priorSha))revoked=hash(body);
+     }
+    }finally{lock.releaseLock()}
+    }
+   }
+  }
+ }
+ return {legacyCfg,cfg,host,revoked,roles:state.roles,storage:store,binding:state.binding,hashText:env.hash,
+  deadline:{hardEnd,leaseUntil:lease.until,claimUntil:hardEnd,saveReserveMs,financeCostMs:host.financeCostMs}};
+}
+
+// Read only exact owner pins. The external witness proves a prior restored
+// edge, not the present local file. A local version and digest are independent.
+function _c46RetainedPreflight734_(cfg,e,io){
+ const c=_confirmedInputCanonical_,h=x=>e.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const ok=(x,k)=>{if(!x)throw Error('C46_PIN_'+k)},same=(a,b)=>c(a)===c(b);
+ const tuple=(j,r)=>c([j,r.id,r.name,r.sha]),seen=new Map(),ids=new Map(),names=new Map(),raw=new Map(),shaRefs=new Map();
+ const metrics={receiptReads:0,rawReads:0,externalReads:0,versionChecks:0,localBatches:0,reused:0};
+ const permitted=()=>io.now()<io.until&&io.permit()===true;
+ ok(hex(io.verifierSha)&&Number.isSafeInteger(io.maxRaw)&&io.maxRaw>=0&&io.maxRaw<=128,'BUDGET');
+ function bind(r){
+  const kind=_confirmedPortableEvidenceKind734_(cfg,r);
+  ok((!ids.has(r.id)||ids.get(r.id)===c(r))&&(!names.has(r.name)||names.get(r.name)===r.id),'COLLISION');
+  ok(!shaRefs.has(r.sha)||shaRefs.get(r.sha)===c(r),'SHA_COLLISION');shaRefs.set(r.sha,c(r));
+  ids.set(r.id,c(r));names.set(r.name,r.id);return kind;
+ }
+ for(const {jobSha,ref} of e.pendingMarketReceipts){
+  ok(hex(jobSha),'JOB');bind(ref);
+  const key=tuple(jobSha,ref);if(!seen.has(key))seen.set(key,{jobSha,ref,type:'UNKNOWN',raw:[]});
+ }
+ // The prior digest must be pinned independently in the reviewed owner
+ // configuration. Never accept an aggregate count or self-signed resume.
+ const trusted=io.prior&&hex(io.priorSha)&&h(io.prior)===io.priorSha&&
+  io.prior.verifierSha===io.verifierSha&&io.prior.epoch===cfg.epoch&&io.prior.projectId===cfg.projectId;
+ const cached=new Map((trusted?io.prior.receipts:[]).map(v=>[tuple(v.jobSha,v.ref),v]));
+ const receiptMeta=observe([...seen.values()]);
+ function edge(row,r,rawSha){
+  ok(bind(r)==='market-raw'&&hex(rawSha)&&(!raw.has(r.id)||raw.get(r.id).rawSha===rawSha),'RAW');
+  if(!raw.has(r.id))raw.set(r.id,{ref:r,rawSha});
+  row.raw.push([r,rawSha]);
+ }
+ // First enumerate every receipt; never let the largest RAW graph hide
+ // the remaining jobs. A missing read is not a negative observation.
+ for(const row of seen.values()){
+  if(!permitted())break;
+  const {ref,jobSha}=row,old=cached.get(tuple(jobSha,ref)),stamp=receiptMeta.get(ref.id);
+  if(old&&stamp?.[1]===ref.sha&&same(stamp,old.stamp)){
+   row.type=old.type;
+   for(const [r,sha] of old.raw)edge(row,r,sha);
+   continue;
+  }
+  let file;try{metrics.receiptReads++;file=e.read(ref)}catch(_){continue}
+  if(!file)continue;
+  ok(file.name===ref.name,'NAME');
+  const {v}=_confirmedPortableEvidenceBody734_(cfg,ref,file.text,e),kind=bind(ref);
+  ok(_confirmedEvidenceReceiptBinding734_(kind,v,ref,jobSha,e),'BINDING');
+  row.type=_confirmedEvidenceReceiptOnly734_(kind,v)?'RESULT_ONLY':kind==='market-source-result'?'RETAINED':'STANDALONE';
+  if(row.type==='RETAINED')for(const x of v.result.retained){
+   edge(row,JSON.parse(x.ref),x.rawSha);
+  }
+ }
+ const backup=io.backup,checkpoint=e.checkpointRef,matched=new Map(),versions=new Map(),externalIds=new Map(),externalNames=new Map();
+ const mediaCache=new Map(),rebound=new Map();
+ function envelope(ref,schema,version){
+  if(!version||!mediaCache.has(ref.id))metrics.externalReads++;
+  const f=version&&mediaCache.has(ref.id)?mediaCache.get(ref.id):backup.read(ref,!!version);
+  ok(f?.name===ref.name&&typeof f.text==='string'&&f.text.length<=2000000&&(!version||version===f.version),'ARCHIVE');
+  const {payload:p,sha}=JSON.parse(f.text);
+  ok(hex(sha)&&sha===ref.sha&&sha===h(p)&&p.schema===schema&&p.epoch===cfg.epoch&&p.readOnly===true,'ARCHIVE_HASH');
+  return p;
+ }
+ let history=null;
+ if(checkpoint&&permitted()){
+  ok(checkpoint.name==='portfolio-evidence-set-'+cfg.epoch+'-'+checkpoint.sha+'.json'&&/^[A-Za-z0-9_-]{15,180}$/.test(checkpoint.id),'CHECKPOINT');
+  const p=envelope(checkpoint,'portfolio-evidence-set-v1'),proof=_confirmedEvidenceProofIndex734_(cfg,p.continuation?.proofIndex);
+  const selectedGroups=[],unique=new Map(),current=proof?.groups??[];
+  const key=x=>tuple(x.jobSha,x.ref),missing=new Set(io.inventory?io.inventory.map(key):seen.keys());
+  for(const w of current)for(const x of w.receipts)missing.delete(key(x));
+  // Cached links are admissible only from the private anchor, for this exact
+  // checkpoint. Still revalidate physical versions and local identities below.
+  const former=trusted&&io.prior.history;
+  const direct=former&&same(io.prior.checkpoint??null,checkpoint);
+  const appended=former&&!direct&&same(p.continuation?.previousSetRef??null,io.prior.checkpoint)&&former.current;
+  const saved=direct||appended?former:null;
+  const oldGroups=new Map(),pick=(w,needed)=>{
+   const hits=w.receipts.filter(x=>needed.has(key(x)));
+   if(!hits.length)return;
+   const prior=oldGroups.get(w.member.sha);
+   ok(!prior||same(prior,w),'HISTORY_CONFLICT');
+   oldGroups.set(w.member.sha,w);
+   for(const x of hits)missing.delete(key(x));
+  };
+  if(appended)for(const w of former.current)pick(w,missing);
+  for(const w of saved?.groups??[])pick(w,missing);
+  let link=saved?saved.next:p.continuation?.previousSetRef??null;
+  const visited=new Set([checkpoint.sha,...saved?.visited??[]]);
+  let sets=0,groups=0;
+  while(missing.size&&link&&sets<4&&groups<8&&permitted()&&io.now()<io.until-45000){
+   ok(!visited.has(link.sha)&&visited.size<512,'HISTORY_CYCLE');
+   metrics.externalReads++;sets++;
+   const page=_confirmedEvidenceHistoryPage734_(cfg,link,backup,e.hash);
+   const needed=new Set(missing),claimed=new Set();
+   let incomplete=false;
+   for(const w of page.index?.groups??[]){
+    const hits=w.receipts.filter(x=>needed.has(key(x)));
+    if(!hits.length)continue;
+    for(const x of hits){ok(!claimed.has(key(x)),'HISTORY_AMBIGUOUS');claimed.add(key(x))}
+    if(groups>=8){incomplete=true;break}
+    groups++;pick(w,needed);
+   }
+   if(incomplete)break;
+   visited.add(link.sha);link=page.previous;
+  }
+  history={visited:[...visited],next:missing.size?link:null,groups:[...oldGroups.values()],current:current.filter(w=>w.receipts.some(r=>(io.inventory??e.pendingMarketReceipts).some(x=>key(x)===key(r))))};
+  metrics.historySets=sets;metrics.historyGroups=groups;
+  const oldVersions=new Map((trusted?io.prior.rebound??[]:[]).map(r=>[c(r.original),r]));
+  const selected=new Set();
+  for(const w of [...current,...history.groups]){
+   const hits=w.receipts.filter(x=>seen.has(tuple(x.jobSha,x.ref))&&
+    (current.includes(w)||!selected.has(key(x))));
+   if(!hits.length)continue;
+   for(const x of hits)selected.add(key(x));
+   for(const f of w.files){
+    ok((!externalIds.has(f.ref.id)||externalIds.get(f.ref.id)===c(f))&&(!externalNames.has(f.ref.name)||externalNames.get(f.ref.name)===f.ref.id),'EXTERNAL_COLLISION');
+    externalIds.set(f.ref.id,c(f));externalNames.set(f.ref.name,f.ref.id);
+   }
+   const files=w.files.map(f=>{
+    const v=oldVersions.get(c(f));
+    if(!v||!same(v.next.ref,f.ref)||f.ref.id===w.member.ref.id&&v.member!==h([w.member,w.files]))return f;
+    return v.next;
+   });
+   selectedGroups.push({w:{...w,files},original:w,hits});
+   for(const f of files)unique.set(f.ref.id,f);
+  }
+  // All complete batches are checked once. A negative without a complete
+  // drift callback is never evidence for a retry or a physical rebind.
+  const cache=new Set(),repairs=new Map(),failed=new Set(),drifts=new Map(),media=mediaCache;
+  const repairBudget={left:8},all=[...unique.values()];
+  const reasons=metrics.physical={versionMismatch:0,metadataRejected:0,reboundFiles:0,manifestRebound:0,issues:{}};
+  const issue=k=>{reasons.issues[k]=(reasons.issues[k]??0)+1};
+  const allowed=()=>permitted()&&io.now()<io.until-30000;
+  const check=(batch,onDrift)=>{
+   let why='UNKNOWN';metrics.versionChecks+=batch.length;
+   try{
+    const valid=backup.verifyEvidenceVersions(batch,onDrift?a=>{why='DRIFT';onDrift(a)}:undefined,k=>{why=k});
+    if(valid!==true&&why!=='DRIFT')issue(why);
+    return valid===true;
+   }catch(err){
+    if(!['C46_ACCESS_DENIED','C46_NOT_FOUND','C46_METADATA_UNKNOWN'].includes(err.message))throw err;
+    issue(err.message);return false;
+   }
+  };
+  for(let i=0;i<all.length&&allowed();i+=88){
+   const batch=all.slice(i,i+88);let changed=null;
+   const pass=check(batch,a=>{ok(changed===null,'DUPLICATE_CALLBACK');changed=a});
+   ok(!pass||changed===null,'AMBIGUOUS_VERSION');
+   if(!pass&&(!Array.isArray(changed)||!changed.length)){
+    reasons.metadataRejected++;
+    for(const f of batch)failed.add(f.ref.id);
+    continue;
+   }
+   for(const v of changed??[]){
+    const prior=batch.find(f=>same(v.ref,f.ref));
+    ok(prior&&prior.version!==v.version&&!drifts.has(v.ref.id)&&typeof v.version==='string'&&/^\d{1,32}$/.test(v.version),'DRIFT_ID');
+    drifts.set(v.ref.id,v);
+   }
+   for(const f of batch)if(!drifts.has(f.ref.id))cache.add(c(f));
+  }
+  const verify=_confirmedVersionProof734_(cfg,{
+   read(r){
+    metrics.externalReads++;const f=backup.read(r,true);
+    if(r.name.startsWith('portfolio-evidence-manifest-'))media.set(r.id,f);
+    return f;
+   },
+   verifyEvidenceVersions(files,callback){
+    if(callback){
+     const values=files.map(f=>drifts.get(f.ref.id));
+     if(values.every(Boolean))callback(values);
+     return false;
+    }
+    return check(files);
+   }
+  },{hash:e.hash,repairBudget,mayVerifyPrior:allowed},true,repairs,cache,reasons,()=>issue('DEFERRED'));
+  for(const item of selectedGroups){
+   if(!allowed())break;
+   const {hits}=item,w={...item.w,files:item.w.files.slice()};
+   if(w.files.some(f=>failed.has(f.ref.id)))continue;
+   // Split repair across invocations. A verified subset is never a group ACK.
+   for(const f of w.files.slice().sort((a,b)=>Number(a.ref.id===w.member.ref.id)-Number(b.ref.id===w.member.ref.id))){
+    if(!drifts.has(f.ref.id)||repairs.has(c(f))||failed.has(f.ref.id))continue;
+    if(!repairBudget.left||!allowed()){issue('DEFERRED');break}
+    const isManifest=f.ref.id===w.member.ref.id;
+    if(isManifest&&w.files.some(v=>v!==f&&!cache.has(c(v))&&!repairs.has(c(v))))continue;
+    const candidate=isManifest?{...w,files:w.files.slice()}:{...w,files:[f]};
+    if(verify(candidate)!==true){failed.add(f.ref.id);issue('UNVERIFIED_DRIFT')}
+   }
+   w.files=w.files.map(f=>repairs.get(c(f))??f);
+   w.files.forEach((f,i)=>{
+    const original=item.original.files[i];
+    if(cache.has(c(f))&&!same(original,f))rebound.set(c(original),{original,next:f,member:h([w.member,item.original.files])});
+   });
+   if(w.files.some(f=>!cache.has(c(f))))continue;
+   for(const f of w.files)versions.set(f.ref.id,f);
+   const keys=hits.map(x=>tuple(x.jobSha,x.ref));
+   const proof=k=>h([k,seen.get(k).raw,seen.get(k).type,w.member,w.files]);
+   if(keys.every(k=>cached.get(k)?.archiveProofSha===proof(k))){
+    for(const k of keys){ok(!matched.has(k)||matched.get(k)===proof(k),'AMBIGUOUS_GROUP');matched.set(k,proof(k))}
+    continue;
+   }
+   const member=versions.get(w.member.ref.id);
+   const m=envelope({...w.member.ref,sha:w.member.sha},'portfolio-evidence-manifest-v1',member.version);
+   ok(hex(m.financialArchiveSha)&&hex(m.source?.manifestSha)&&Number.isSafeInteger(m.source.sourceGeneration)&&m.source.sourceGeneration>0&&
+    Array.isArray(m.refs)&&m.refs.length===w.files.length-1&&Array.isArray(m.missing),'MANIFEST');
+   const refs=new Map(),remaining=new Map(w.files.filter(f=>f!==member&&f.ref.id!==member.ref.id).map(f=>[f.ref.id,f]));
+   for(const q of m.refs){
+    const r=q.original,f=remaining.get(q.archived?.id);
+    ok(f&&same(q.archived,f.ref)&&q.kind===_confirmedPortableEvidenceKind734_(cfg,r)&&
+     f.ref.name==='portfolio-evidence-object-'+cfg.epoch+'-'+r.sha+'.json'&&!refs.has(r.sha),'MANIFEST_EDGE');
+    refs.set(r.sha,r);remaining.delete(f.ref.id);
+   }
+   ok(!remaining.size,'MANIFEST_EXTRA');
+   for(const x of hits){
+    const k=tuple(x.jobSha,x.ref),row=seen.get(k);
+    if(row.type==='UNKNOWN')continue;
+    const required=[row.ref,...row.raw.map(([r])=>r)];
+    ok(required.every(r=>refs.has(r.sha)&&same(refs.get(r.sha),r)&&!m.missing.includes(r.sha)),'MANIFEST_CLOSURE');
+    ok((w.receiptOnlyShas??[]).includes(x.ref.sha)===(row.type==='RESULT_ONLY'),'RESULT_CLASS');
+    const digest=proof(k);
+    ok(!matched.has(k)||matched.get(k)===digest,'AMBIGUOUS_GROUP');matched.set(k,digest);
+   }
+  }
+ }
+ const local=[...raw.values()].sort((a,b)=>a.ref.id.localeCompare(b.ref.id)),meta=new Map(),archiveEdges=new Map();
+ for(const [k,row] of seen)if(matched.has(k))for(const [r] of row.raw)archiveEdges.set(r.id,matched.get(k));
+ function observe(rows){
+  const result=new Map();
+  for(let i=0;i<rows.length&&permitted();i+=12){
+   const part=rows.slice(i,i+12),wanted=new Map(part.map(x=>[x.ref.id,x.ref]));
+   metrics.localBatches++;
+   const files=io.metadata(part.map(x=>x.ref));
+   ok(Array.isArray(files),'METADATA');
+   for(const f of files){
+    const r=wanted.get(f.id);ok(r&&f.name===r.name&&!result.has(f.id)&&f.trashed===false&&f.spaces?.includes('appDataFolder'),'LOCAL_SCOPE');
+    if(!/^[0-9]{1,32}$/.test(f.version??'')||typeof f.version!=='string')continue;
+    if(f.sha256Checksum!=null)ok(f.sha256Checksum===r.sha,'LOCAL_DIGEST');
+    result.set(f.id,[f.version,f.sha256Checksum??null]);
+   }
+  }
+  return result;
+ }
+ for(const [i,v] of observe(local))meta.set(i,v);
+ const verified=new Map(),pending=[],audits=[];
+ for(const x of local){
+  const id=x.ref.id,t=meta.get(id);
+  if(t?.[1]===x.ref.sha&&archiveEdges.has(id)){
+   verified.set(id,h([x,t,archiveEdges.get(id)]));metrics.reused++;
+  }else if(t)pending.push(x);
+ }
+ // Private, owner-pinned local receipts only. A digest supplied by the
+ // untrusted resume document itself is never the trust anchor.
+ const prior=new Map();
+ if(trusted)
+  for(const a of io.prior.pages)prior.set(a.inventorySha,a);
+ const byId=new Map(local.map(x=>[x.ref.id,x]));
+ // Keep page membership stable. Rotate only the read allowance so a broken
+ // early object cannot consume the entire allowance every time.
+ const cursor=trusted?io.prior.cursor??'':'',ordered=pending.filter(x=>x.ref.id>cursor).concat(pending.filter(x=>x.ref.id<=cursor));
+ let last=cursor;
+ const version=r=>({id:r.id,version:meta.get(r.id)[0],dependencySha:h([cfg.projectId,cfg.epoch,byId.get(r.id),meta.get(r.id)])});
+ const page=part=>({schema:'C46_LINEAGE_PAGE_V1',page:h(part),refs:part.map(x=>({
+  ...x.ref,lane:'RAW',sourceGeneration:io.sourceGeneration,sourceSha:x.rawSha}))});
+ // Repartition authenticated pages without depending on their original boundaries.
+ const entries=new Map();
+ for(const a of prior.values()){
+  const {auditSha,...body}=a;
+  ok(auditSha===h(body)&&a.verifierSha===io.verifierSha,'PAGE');
+  for(const p of a.entries)if(p.status==='VERIFIED')entries.set(h([p.key,p.version,p.dependencySha]),p);
+ }
+ const skip=new Set(),selected=new Set();
+ for(let i=0;i<pending.length;i+=64){
+  const q=page(pending.slice(i,i+64));
+  const body={schema:'C46_LINEAGE_AUDIT_V1',inventorySha:h(q),verifierSha:io.verifierSha,entries:q.refs.map(r=>{
+   const key=h([r.lane,r.id,r.name,r.sha,r.sourceGeneration,r.sourceSha]),t=version(r);
+   return entries.get(h([key,t.version,t.dependencySha]))??{key,status:'WAIT'};
+  })};
+  const a={...body,auditSha:h(body)};prior.set(h(q),a);
+  q.refs.forEach((r,j)=>{
+   const t=version(r),p=a?.entries[j];
+   if(p?.status==='VERIFIED'&&p.version===t.version&&p.dependencySha===t.dependencySha)skip.add(r.id);
+  });
+ }
+ for(const x of ordered)if(!(io.inventory&&history?.next)&&!skip.has(x.ref.id)&&selected.size<io.maxRaw){last=x.ref.id;selected.add(last)}
+ for(let i=0;i<pending.length;i+=64){
+  const part=pending.slice(i,i+64),inventory=page(part);
+  const engine=_makeC46LineageAudit734_({hash:e.hash,verifyInventory:q=>q===inventory,versions:rs=>rs.map(version),
+   verifyPrior:p=>prior.get(h(inventory))===p,
+   readExact(r,v){
+    if(!selected.has(r.id)||metrics.rawReads>=io.maxRaw||!permitted()||io.now()>=io.until-15000)return null;
+    metrics.rawReads++;const f=e.read(byId.get(r.id).ref);
+    return {id:r.id,name:f.name,text:f.text,version:v};
+   },
+   verifyOriginal(r,text,z){
+    const x=byId.get(r.id),{v}=_confirmedPortableEvidenceBody734_(cfg,x.ref,text,e);
+    if(v.meta.rawSha!==x.rawSha)return null;
+    return {verified:true,readOnly:true,sourceGeneration:r.sourceGeneration,sourceSha:r.sourceSha,dependencySha:z.dependencySha,proofSha:h([x,z])};
+   }
+  },{integration:'C46',verifierSha:io.verifierSha});
+  const a=engine.audit(inventory,prior.get(h(inventory))).receipt;
+  audits.push(a);
+  a.entries.forEach((v,j)=>{if(v.status==='VERIFIED')verified.set(part[j].ref.id,v.proofSha)});
+ }
+ function stable(){
+  const pins=[...seen.values()],after=observe(local.concat(pins));
+  return pins.every(x=>same(receiptMeta.get(x.ref.id)??null,after.get(x.ref.id)??null))&&local.every(x=>same(meta.get(x.ref.id)??null,after.get(x.ref.id)??null));
+ }
+ // Recheck the external version set after local reads. No late drift
+ // may silently turn a stale group into a VERIFIED classification.
+ const bound=[...versions.values()];
+ for(let i=0;i<bound.length;i+=88){
+  const part=bound.slice(i,i+88);metrics.versionChecks+=part.length;
+  ok(permitted()&&backup.verifyEvidenceVersions(part)===true,'EXTERNAL_DRIFT');
+ }
+ const rows=[...seen].sort(([a],[b])=>a.localeCompare(b)).map(([k,row])=>{
+  const localStatus=row.type==='UNKNOWN'||!receiptMeta.has(row.ref.id)||row.raw.some(([r])=>!verified.has(r.id))?'WAIT':row.type;
+  return {...row,localStatus,archiveProofSha:matched.get(k)??null,
+   status:localStatus!=='WAIT'&&matched.has(k)?'VERIFIED':'WAIT'};
+ });
+ const audit={projectId:cfg.projectId,epoch:cfg.epoch,checkpoint:checkpoint??null,history,rebound:[...rebound.values()],verifierSha:io.verifierSha,pages:audits,cursor:last,
+  receipts:rows.filter(r=>r.type!=='UNKNOWN'&&receiptMeta.has(r.ref.id)).map(r=>({...r,stamp:receiptMeta.get(r.ref.id)}))};
+ const dependencySha=h([cfg.projectId,cfg.epoch,io.verifierSha,rows,[...receiptMeta].sort(),local.map(x=>[x.ref,meta.get(x.ref.id)??null,verified.get(x.ref.id)??null])]);
+ ok(stable()&&permitted(),'DRIFT');
+ return {rows,audit,dependencySha,metrics,readOnly:true,
+  counts:{total:rows.length,archiveMatched:matched.size,waiting:rows.filter(r=>r.status==='WAIT').length,localWaiting:rows.filter(r=>r.localStatus==='WAIT').length,
+   retained:rows.filter(r=>r.localStatus==='RETAINED').length,resultOnly:rows.filter(r=>r.localStatus==='RESULT_ONLY').length}};
+}
+
+function _c46LocalPinMetadata734_(refs){
+ if(!refs.length||refs.length>12||refs.some(r=>!/^portfolio-owner-[a-zA-Z0-9_-]+[.]json$/.test(r.name)))throw Error('C46_PIN_METADATA_SCOPE');
+ const q='trashed = false and ('+refs.map(r=>"name = '"+r.name+"'").join(' or ')+')';
+ const v=Drive.Files.list({spaces:'appDataFolder',q,fields:'nextPageToken,incompleteSearch,files(id,name,spaces,trashed,version,sha256Checksum)',pageSize:100});
+ if(v.nextPageToken||v.incompleteSearch||!Array.isArray(v.files))throw Error('C46_PIN_METADATA_INCOMPLETE');
+ return v.files;
+}
+
+// Inactive candidate only. The private route is the independent root of trust.
+// A read request cannot install an anchor or attest arbitrary report bytes.
+function _c46RetainedHandoff734_(legacy,cfg,route,open){
+ const c=_confirmedInputCanonical_,ok=(v,k)=>{if(!v)throw Error('C46_HANDOFF_'+k)};
+ function run(e,io,advance=false){
+  const s=route.read(),h=x=>e.hash(c(x)),kind='migrationManifest';
+  ok(cfg.projectId===legacy.projectId&&cfg.verifierSha===io.verifierSha&&cfg.idBinding?.schema==='C46_FIXED_ID_V2','SCOPE');
+  const scope=h(['C46_RETAINED_V1',legacy.projectId,legacy.epoch,cfg.epoch,cfg.candidateSha,io.verifierSha,cfg.idBinding]);
+  const current=()=>io.now()<io.until&&io.permit()===true;
+  const grant=s.retainedPermit;
+  const local=()=>advance&&(!io.localGuard||io.localGuard()===true)&&s.mode==='LEGACY'&&s.binding===null&&s.schema==='C46_SINGLE_ROUTE_V1'&&
+   Object.keys(s.claims).length===0&&grant?.purpose==='C46_RETAINED_CACHE_ONLY'&&grant.scope===scope&&
+   Number.isSafeInteger(grant.from)&&Number.isSafeInteger(grant.until)&&grant.from<=io.now()&&io.now()<Math.min(grant.until,io.until)&&
+   c(route.read())===c(s);
+  ok(current()&&(!advance||local()),'AUTHORITY');
+  const storage=open(local,h([scope,s.revision])),pins=new Map(),ids=new Map(),names=new Map();
+  for(const {jobSha,ref} of e.pendingMarketReceipts){
+   const key=c([jobSha,ref]);
+   ok((!ids.has(ref.id)||ids.get(ref.id)===c(ref))&&(!names.has(ref.name)||names.get(ref.name)===ref.id),'COLLISION');
+   ids.set(ref.id,c(ref));names.set(ref.name,ref.id);pins.set(key,{jobSha,ref});
+  }
+  const keys=[...pins.keys()].sort(),parts=[];
+  for(let i=0;i<keys.length;i+=8)parts.push(keys.slice(i,i+8));
+  ok(parts.length>0&&parts.length<=128,'BOUND');
+  function get(ref,label){
+   ok(current()&&ref?.kind===kind,'REF');
+   const text=storage.readLocal(ref,true),v=JSON.parse(text);
+   ok(e.hash(text)===ref.sha&&c(v)===text&&v.kind===kind&&v.epoch===cfg.epoch&&v.scope===scope&&v.label===label,'DIGEST');
+   return v.body;
+  }
+  function put(label,body){
+   ok(current()&&local(),'STALE');
+   const text=c({epoch:cfg.epoch,kind,scope,label,body}),sha=e.hash(text);
+   ok(text.length<=500000,'SIZE');
+   const r=storage.ensureLocal({kind,sha},text);
+   ok(r.verified===true&&r.text===text&&r.ref.sha===sha&&r.ref.kind===kind,'ACK');
+   return r.ref;
+  }
+  const root=s.retainedRef?get(s.retainedRef,'INDEX'):{slots:[],next:0};
+  ok(Array.isArray(root.slots)&&root.slots.length<=128&&Number.isSafeInteger(root.next)&&root.next>=0,'INDEX');
+  const byKey=new Map(root.slots.filter(Boolean).map(v=>[v.key,v]));
+  const slots=parts.map(p=>byKey.get(h(p))??null);
+  function load(i){return slots[i]?get(slots[i].ref,h(parts[i])):null}
+  // One authenticated walk for the complete inventory. Page-specific local
+  // witnesses do not carry separate search positions. Never splice by date.
+  const inventorySha=h(keys),scan=root.scan?.inventorySha===inventorySha?root.scan:null;
+  const shared=scan?{checkpoint:scan.checkpoint,history:{visited:scan.visited,next:scan.next,
+   current:scan.current,groups:scan.refs.flatMap(ref=>get(ref,'GROUPS'))}}:{};
+  if(!advance){
+   const prior={epoch:legacy.epoch,projectId:legacy.projectId,verifierSha:io.verifierSha,receipts:[],pages:[]};
+   const recovered=[];
+   for(let i=0;i<parts.length;i++){
+    const a=load(i);if(a){
+     prior.receipts.push(...a.receipts);prior.pages.push(...a.pages);if(prior.rebound==null)prior.rebound=[];prior.rebound.push(...a.rebound??[]);
+     if(a.history&&c(a.checkpoint)===c(e.checkpointRef))recovered.push(a.history);
+    }
+   }
+   if(recovered.length===parts.length&&recovered.every(a=>!a.next)){
+    prior.checkpoint=e.checkpointRef;
+    prior.history={groups:recovered.flatMap(a=>a.groups),next:null,visited:[e.checkpointRef.sha]};
+   }
+   Object.assign(prior,shared);
+   return _c46ReadRetained734_(legacy,e,{...io,prior,priorSha:h(prior)});
+  }
+  // One page per invocation. A caller may select a page for drift repair,
+  // but can never supply the pins, receipt body, digest or approval.
+  const next=slots.indexOf(null),start=root.next%parts.length;
+  const cursor=scan?.next?start:(start+Math.floor(io.now()/180000))%parts.length;
+  const unfinished=parts.map((_,j)=>(cursor+j)%parts.length).find(j=>slots[j]?.pending);
+  const i=io.page??(next<0?(unfinished??(Math.floor(io.now()/180000)%parts.length)):next);
+  ok(Number.isSafeInteger(i)&&parts[i],'PAGE');
+  const before=load(i),prior=before||scan?{epoch:legacy.epoch,projectId:legacy.projectId,verifierSha:io.verifierSha,
+   pages:[],receipts:[],...before,...shared}:null,report=_c46ReadRetained734_(legacy,{...e,pendingMarketReceipts:parts[i].map(k=>pins.get(k))},
+    {...io,inventory:[...pins.values()],prior,priorSha:h(prior)});
+  const out={page:i,pages:parts.length,counts:report.counts,metrics:report.metrics,activationAuthorized:false};
+  ok(current()&&local()&&io.stable()===true&&current()&&local(),'CHANGED');
+  const {history,...pageAudit}=report.audit;
+  const changed=!before||c(before)!==c(pageAudit);
+  let search=null;
+  if(history&&(history.groups.length||history.next||history.visited.length>1)){
+   const {groups,...fields}=history,refs=[];
+   for(let j=0;j<groups.length;j+=8){
+    const chunk=groups.slice(j,j+8),old=scan?.refs[j/8];
+    refs.push(old&&c(chunk)===c(shared.history.groups.slice(j,j+8))?old:put('GROUPS',chunk));
+   }
+   search={...fields,inventorySha,checkpoint:e.checkpointRef,refs};
+  }
+  if(!changed&&c(search)===c(root.scan??null))return {...out,status:'UNCHANGED'};
+  const key=h(parts[i]);
+  if(changed)slots[i]={key,ref:put(key,pageAudit),pending:report.counts.localWaiting>0||!!e.checkpointRef&&report.counts.waiting>0};
+  const retainedRef=put('INDEX',{slots,scan:search,next:(i+1)%parts.length});
+  ok(current()&&route.pin({until:Math.min(grant.until,io.until)})&&io.stable()===true&&current()&&route.cas(s,{...s,revision:s.revision+1,retainedRef},local)&&
+    c(route.read().retainedRef)===c(retainedRef),'CAS');
+  return {...out,status:'CHECKPOINTED'};
+ }
+ return {run};
+}
+
+// A clean claim envelope proves absence of a dispatcher claim. Only a
+// current projection can authorize leaving LEGACY. Neither is a grant.
+function _c46LegacyBasis734_(env,legacy,ports,all){
+ const c=_confirmedInputCanonical_,h=v=>env.hash(c(v)),root='confirmed_install_'+legacy.epoch+'_';
+ const read=k=>JSON.parse(all[root+k]||'null'),ok=(v,k)=>{if(!v)throw Error('C46_COMMISSION_'+k)};
+ ok(c(JSON.parse(all.confirmed_install_config_v1))===c(legacy),'CONFIG');
+ const inventory=_snapshotGasOwnerTriggerInventory_(),live=_confirmedC15OwnerState734_(env,legacy,ports,inventory);
+ const io=_confirmedC15GasPorts734_(legacy,live.plan,{hash:env.hash,firstBatch:()=>all});
+ const view=io.batch(root+'c15_due_v1'),a=live.approval;
+ const roles={DISPATCH:legacy.triggers.runConfirmedC15Dispatcher734.uid,BACKUP:legacy.triggers.runConfirmedPortableBackup2230.uid,CONTROL:read('renew_uid_734')?.uid};
+ const now=env.now();
+ ok(view.pending===false&&view.head&&view.renewalVerified&&live.controlSha===view.controlSha&&
+   a.ref.sha===view.approval?.sha&&a.consumerSha===view.consumerSha&&a.expiresAt>now&&live.controlUntil>now&&
+   c(view.active)===c(a.active)&&c(view.activation)===c(a.activation)&&view.registrySha===live.plan.targetSha&&
+   c(read('c15_work_ref'))===c(a.workRef)&&a.workRef?.sha&&c(read('c15_registry_ref'))===c(a.registryRef),'LIVE');
+ ok(Number.isSafeInteger(view.expiresAt)&&view.expiresAt>now&&Number.isSafeInteger(view.changeVersion)&&
+   view.changeVersion>=0&&/^[a-f0-9]{64}$/.test(view.sourceSha)&&Number.isSafeInteger(view.head.input?.seq)&&
+   view.head.input.seq>0,'PROJECTION');
+ function decode(raw){
+  if(!raw||io.bytes(raw)>8192)return null;
+  try{
+   const {body:b,sha}=JSON.parse(raw);
+   return b?.state==='CLEAN'&&b.version===1&&Number.isSafeInteger(b.generation)&&b.generation>0&&
+    /^[a-f0-9]{64}$/.test(b.pointerSha)&&sha===h(b)&&Number.isSafeInteger(b.expiresAt)&&
+    Number.isSafeInteger(b.view?.auditAt)?b:null;
+  }catch(_){return null}
+ }
+ const b=decode(view.raw),pointer=_makeConfirmedC15Adapter734_(legacy,live.plan,io).pointers(view);
+ const dueStatus=!b?'CLAIM_OR_INTEGRITY_HELD':b.pointerSha!==pointer?'POINTER_MISMATCH':
+   b.expiresAt<=now?'DUE_EXPIRED':b.view.auditAt<=now?'AUDIT_DUE':'CURRENT';
+ const until=Math.min(view.expiresAt,a.expiresAt,live.controlUntil,view.renewalUntil);
+ return {inventory,live,io,view,a,roles,now,clean:raw=>!!decode(raw),dueStatus,until,
+  transitionUntil:dueStatus==='CURRENT'?Math.min(until,b.expiresAt,b.view.auditAt):0};
+}
+
+// Reuse the owner record format but expose only the exact immutable grant
+// name in appDataFolder. No general Drive writer or financial artifact port.
+function _c46GrantRecordPort734_(env,legacy,guard){
+ const safe=n=>typeof n==='string'&&n.startsWith('portfolio-owner-'+legacy.epoch+'-c46-release-734-')&&
+  /^[a-f0-9]{64}\.json$/.test(n.slice(('portfolio-owner-'+legacy.epoch+'-c46-release-734-').length));
+ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
+ return {hash:env.hash,readAppData:env.readAppData,
+  find(name){
+   if(!safe(name))throw Error('C46_GRANT_NAME');
+   const p=Drive.Files.list({spaces:'appDataFolder',pageSize:100,fields:'nextPageToken,incompleteSearch,files(id,name,spaces)',
+    q:"name = '"+name+"' and trashed = false"});
+   if(!p||p.nextPageToken||p.incompleteSearch||!Array.isArray(p.files)||p.files.some(f=>!id(f.id)||f.name!==name||!f.spaces?.includes('appDataFolder')))
+    throw Error('C46_GRANT_LOOKUP');
+   return p.files;
+  },
+  create(name,text){
+   if(!safe(name)||env.hash(text)!==name.slice(-69,-5)||Utilities.newBlob(text).getBytes().length>100000||!guard())
+    throw Error('C46_GRANT_CREATE_FENCE');
+   const f=Drive.Files.create({name,parents:['appDataFolder'],mimeType:'application/json'},Utilities.newBlob(text,'application/json',name),
+    {fields:'id,name,spaces'});
+   if(!f||!id(f.id)||f.name!==name||!f.spaces?.includes('appDataFolder'))throw Error('C46_GRANT_CREATE_UNCERTAIN');
+   return f;
+  }};
+}
+
+// Verify the ENTIRE candidate prefix in both approved namespaces, not merely
+// the supplied IDs. Keep bounded pages, reject ambiguous/inaccessible listings.
+function _c46GrantNamespace734_(cfg,inventory){
+ const c=_confirmedInputCanonical_,prefix='portfolio-c4-'+cfg.epoch+'-',actual=[],seen=new Set();
+ for(const parent of ['appDataFolder',cfg.externalFolderId]){
+  const app=parent==='appDataFolder';
+  let pageToken='',pages=0;
+  do{
+   if(++pages>5)throw Error('C46_GRANT_NAMESPACE_LIMIT');
+   const q="trashed = false and name contains '"+prefix+"'"+(app?'':" and '"+parent+"' in parents");
+   const p=Drive.Files.list({spaces:app?'appDataFolder':'drive',q,pageSize:100,
+    fields:'nextPageToken,incompleteSearch,files(id,name,spaces,parents,trashed,ownedByMe,shared)',...(pageToken?{pageToken}:{})});
+   if(!p||p.incompleteSearch||!Array.isArray(p.files))throw Error('C46_GRANT_NAMESPACE');
+   for(const f of p.files){
+    if(!/^[A-Za-z0-9_-]{15,180}$/.test(f?.id||'')||typeof f.name!=='string'||!f.name.startsWith(prefix)||
+     !f.spaces?.includes(app?'appDataFolder':'drive')||f.trashed!==false||seen.has(f.id)||
+     (!app&&(f.ownedByMe!==true||f.shared!==false||c(f.parents)!==c([parent]))))throw Error('C46_GRANT_NAMESPACE_IDENTITY');
+    seen.add(f.id);actual.push(c([parent,f.id,f.name]));
+   }
+   pageToken=p.nextPageToken||'';
+  }while(pageToken);
+ }
+ const expected=inventory.map(f=>c([f.parent,f.id,f.name]));
+ if(c(actual.sort())!==c(expected.sort()))throw Error('C46_GRANT_NAMESPACE_INVENTORY');
+}
+
+// Private owner editor only. PROPOSE_GRANT has no side effects. ISSUE_SEED
+// consumes the externally reviewed exact proposal digest; a caller-supplied
+// ownerApproved flag or an ordinary schedule approval is never a grant.
+// Receipt syntax is not authentication. The operator must independently verify
+// the actual owner's approval of the exact proposal SHA before invoking ISSUE_SEED.
+// The existing _c46LegacyBasis734_ proves the project owner fence, active owner
+// approval, registry, work, control, renewal and head. Active/effective identity
+// is only an additional editor-session check, not proof of project ownership.
+// No web or trigger entry; this code cannot read or authenticate a GitHub comment.
+function _c46CommissionGrant734_(action,request,ctx){
+ const {env,legacy,props,all,basis,owner}=ctx,{inventory:physical,live,io,view,a,roles,now,clean}=basis;
+ const c=_confirmedInputCanonical_,h=v=>env.hash(c(v)),ok=(v,k)=>{if(!v)throw Error('C46_GRANT_'+k)};
+ const root='confirmed_install_'+legacy.epoch+'_',key=root+'c46_release_ref',routeKey='portfolio_c46_operating_route_v1';
+ const prior=JSON.parse(all[key]||'null'),route=JSON.parse(all[routeKey]||'null');
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const ownerEmail=Session.getActiveUser().getEmail(),effective=Session.getEffectiveUser().getEmail();
+ ok(ownerEmail&&ownerEmail===effective,'OWNER_EDITOR');
+ ok(clean(view.raw)&&view.pending===false&&basis.until>now,'LIVE');
+ ok(request&&Object.keys(request).sort().join(',')===(action==='PROPOSE_GRANT'?'config,inventory,replaces,until':'approval,config,inventory,replaces,until'),'REQUEST');
+ const {config:cfg,inventory,until,replaces}=request;
+ ok(cfg?.integration==='C46'&&cfg.commonConnection===true&&cfg.projectId===legacy.projectId&&cfg.epoch!==legacy.epoch&&
+  /^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch)&&/^[A-Za-z0-9_-]{15,180}$/.test(cfg.externalFolderId||'')&&
+  cfg.idBinding?.schema==='C46_FIXED_ID_V2'&&[cfg.verifierSha,cfg.candidateSha,cfg.idBinding.seedSha].every(hex)&&
+  Array.isArray(inventory)&&inventory.length<=1000&&h(inventory)===cfg.idBinding.seedSha&&
+  Number.isSafeInteger(until)&&until>now&&until<=a.expiresAt&&(replaces===null||hex(replaces)),'CONFIG');
+ const policy=owner.withVerifiedReadFence(()=>owner.readBackupPolicy());
+ ok(policy.folderId===cfg.externalFolderId,'FOLDER');
+ // Confirm the approved private folder through the same scoped backup
+ // transport; this opens a read-only handle, never creates or uploads.
+ owner.openExternalBackup(policy);
+ const proposal={schema:'C46_INACTIVE_GRANT_PROPOSAL_V1',scope:'C46_INACTIVE_RETAINED_ONLY',
+  projectId:legacy.projectId,legacyEpoch:legacy.epoch,approvalSha:a.ref.sha,workSha:a.workRef.sha,
+  registrySha:a.registryRef.sha,headSha:h(view.head),consumerSha:a.consumerSha,roles,config:cfg,inventory,until,replaces};
+ const proposalSha=h(proposal);
+ let old=null;
+ if(prior)old=_readJointCashRecord734_(env,legacy,prior,'c46-release-734');
+ const retry=old?.proposalSha===proposalSha&&old.scope===proposal.scope;
+ ok(!prior&&replaces===null||retry||old?.scope===proposal.scope&&prior.sha===replaces,'REPLACE');
+ if(route){
+  ok(route.mode==='LEGACY'&&route.binding===null&&c(route.claims)==='{}'&&c(route.roles)===c(roles)&&
+   route.projectId===cfg.projectId&&route.epoch===cfg.epoch&&route.candidateSha===cfg.candidateSha&&
+   old?.scope===proposal.scope&&c(old.config)===c(cfg)&&c(old.inventory)===c(inventory)&&
+   (route.retainedPermit?.releaseSha===prior.sha||retry&&route.retainedPermit?.releaseSha===replaces),'ROUTE');
+ }
+ const pinned=()=>env.now()<Math.min(basis.until,until)&&
+  c(props.getProperties())===c(all)&&c(_snapshotGasOwnerTriggerInventory_())===c(physical);
+ ok(pinned(),'STALE');
+ let seeds=null;
+ if(!route){
+  _c46GrantNamespace734_(cfg,inventory);
+  seeds=_c46IdSeed734_(cfg,inventory,_makeC4GasStorageTransport734_({...cfg,idBinding:undefined},_c46NativeProofPort734_(cfg)));
+ }
+ if(action==='PROPOSE_GRANT'){
+  ok(pinned(),'NAMESPACE_DRIFT');
+  return {proposalSha,scope:proposal.scope,inventoryCount:inventory.length,expiresAt:until,activationAuthorized:false};
+ }
+ const review=request.approval;
+ ok(review&&Object.keys(review).sort().join(',')==='approvalReceipt,approvedAt,proposalSha'&&
+  review.proposalSha===proposalSha&&/^issue734-comment-[1-9]\d*$/.test(review.approvalReceipt||'')&&
+  Number.isSafeInteger(review.approvedAt)&&review.approvedAt>0&&review.approvedAt<=now&&review.approvedAt<until&&
+  (!old||retry||review.approvedAt>old.approvedAt),'REVIEW');
+ const fields=JSON.parse(c({...proposal,proposalSha,ownerApproved:true,approvalReceipt:review.approvalReceipt,approvedAt:review.approvedAt}));
+ if(retry){
+  if(!route)ok(pinned(),'RETRY_DRIFT');
+  ok(c(old)===c({...fields,...Object.fromEntries(['epoch','projectId','cloudAppId','packageSha'].map(k=>[k,legacy[k]])),kind:'c46-release-734'}),'RETRY');
+  return {pin:prior,record:old,seeds};
+ }
+ let pin;
+ // Serialize grant issue and exact pointer readback with the existing script
+ // lock. An uncertain immutable create stays orphaned and is reconciled by
+ // exact name on retry. Never publish a pointer on stale live state.
+ const done=io.tryLock(()=>{
+  ok(pinned(),'RACE');
+  pin=_issueJointCashRecord734_(_c46GrantRecordPort734_(env,legacy,pinned),legacy,'c46-release-734',fields);
+  ok(pinned(),'DRIFT');
+  const text=c(pin);
+  try{props.setProperty(key,text)}catch(e){if(props.getProperty(key)!==text)throw e;}
+  ok(props.getProperty(key)===text,'ACK');
+  return true;
+ });
+ ok(done===true&&pin,'BUSY');
+ return {pin,record:_readJointCashRecord734_(env,legacy,pin,'c46-release-734'),seeds};
+}
+
+// Owner-only commissioning uses the existing private release pin before a
+// prepared binding exists. It cannot DRAIN, activate or execute work.
+function _c46Commission734_(action='INSPECT',page){
+ const c=_confirmedInputCanonical_,env=_confirmedInstalledOwnerGasEnv734_(),h=v=>env.hash(c(v));
+ const ok=(v,k)=>{if(!v)throw Error('C46_COMMISSION_'+k)};
+ const props=PropertiesService.getScriptProperties();let all=props.getProperties();
+ const key='portfolio_c46_operating_route_v1',legacy=JSON.parse(all.confirmed_install_config_v1||'null');
+ ok(['INSPECT','SEED','ADVANCE','VERIFY','PROPOSE_GRANT','ISSUE_SEED'].includes(action)&&legacy?.projectId===ScriptApp.getScriptId(),'SCOPE');
+ const root='confirmed_install_'+legacy.epoch+'_',read=k=>JSON.parse(all[root+k]||'null');
+ const ports=_makeConfirmedInstalledOwnerPorts_(env),owner=ports.ownerIo;
+ ok(owner.evidenceRegistryVersion==='COMMON_REFERENCE_CALENDAR_V1','REGISTRY');
+ const basis=_c46LegacyBasis734_(env,legacy,ports,all);
+ const {inventory,live,io,view,a,roles,now,clean,dueStatus}=basis;
+ const result=(status,preparationEligible=false)=>({status,preparationEligible,dueStatus,
+  reconciliationRequired:dueStatus!=='CURRENT',activationAuthorized:false});
+ if(!clean(view.raw))return result('C15_RECONCILE_REQUIRED');
+ let pin=read('c46_release_ref'),rec,seedsFromGrant=null;
+ if(action==='PROPOSE_GRANT'||action==='ISSUE_SEED'){
+  const g=_c46CommissionGrant734_(action,page,{env,legacy,props,all,basis,owner});
+  if(action==='PROPOSE_GRANT')return {...result('GRANT_REVIEW_REQUIRED'),...g};
+  pin=g.pin;rec=g.record;seedsFromGrant=g.seeds;
+  // Reuse the exact projection with only the verified grant pin changed.
+  const expected={...all,[root+'c46_release_ref']:c(pin)};
+  ok(c(props.getProperties())===c(expected),'ISSUE_DRIFT');all=expected;action='SEED';
+ }
+ if(!pin)return result('COMMISSION_GRANT_REQUIRED');
+ rec=rec||_readJointCashRecord734_(env,legacy,pin,'c46-release-734');const cfg=rec.config;
+ const proposalFields=['schema','scope','projectId','legacyEpoch','approvalSha','workSha','registrySha','headSha','consumerSha','roles','config','inventory','until','replaces'];
+ const proposal=Object.fromEntries(proposalFields.map(k=>[k,rec[k]]));
+ ok(proposalFields.every(k=>rec[k]!==undefined)&&rec.schema==='C46_INACTIVE_GRANT_PROPOSAL_V1'&&rec.proposalSha===h(proposal)&&
+   rec.legacyEpoch===legacy.epoch&&rec.projectId===legacy.projectId&&rec.registrySha===a.registryRef.sha&&rec.consumerSha===a.consumerSha&&
+   (rec.replaces===null||/^[a-f0-9]{64}$/.test(rec.replaces))&&rec.scope==='C46_INACTIVE_RETAINED_ONLY'&&rec.ownerApproved===true&&
+   /^issue734-comment-[1-9]\d*$/.test(rec.approvalReceipt||'')&&rec.approvalSha===a.ref.sha&&rec.workSha===a.workRef.sha&&rec.headSha===h(view.head)&&
+   c(rec.roles)===c(roles)&&cfg.integration==='C46'&&cfg.commonConnection===true&&cfg.projectId===legacy.projectId&&
+   cfg.epoch!==legacy.epoch&&/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch)&&cfg.idBinding?.schema==='C46_FIXED_ID_V2'&&
+   [cfg.verifierSha,cfg.candidateSha,cfg.idBinding.seedSha].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))&&
+   Number.isSafeInteger(rec.approvedAt)&&rec.approvedAt>0&&rec.approvedAt<=now&&Number.isSafeInteger(rec.until)&&
+   rec.until>now&&rec.until<=a.expiresAt,'GRANT');
+ const route=_c46NativeRouteStore734_(cfg,roles);
+ const scope=h(['C46_RETAINED_V1',legacy.projectId,legacy.epoch,cfg.epoch,cfg.candidateSha,cfg.verifierSha,cfg.idBinding]);
+ const permit={scope,purpose:'C46_RETAINED_CACHE_ONLY',from:rec.approvedAt,until:rec.until,releaseSha:pin.sha};
+ const initial={schema:'C46_SINGLE_ROUTE_V1',mode:'LEGACY',binding:null,claims:{},revision:0,projectId:cfg.projectId,
+  epoch:cfg.epoch,candidateSha:cfg.candidateSha,roles,retainedPermit:permit};
+ const liveTime=()=>env.now()<Math.min(rec.until,live.controlUntil,view.renewalUntil,view.expiresAt);
+ // Never tie immutable content to a due generation. Check current claim
+ // integrity separately and freeze actual provenance, including all work pins.
+ const pinned=['confirmed_install_config_v1','confirmed_input_v1_'+legacy.epoch+'_head',
+  ...['control_ref','c15_owner_approval_ref','c46_release_ref','c15_work_ref','c15_registry_ref',
+   'market_source_plan_ref','rolling_domestic_activation_'+a.active.sha,'c15_projection_v1',
+   'renew_uid_734','renew_receipt_734','c15_guard_ref','c15_clock_ack','rolling_nav_inbox_observation_ref',
+   'c15_change_epoch','c15_maintenance_C_NH_SESSION','c15_maintenance_C_DISPLAY'].map(k=>root+k)];
+ const bound=()=>{
+  if(!liveTime())return false;
+  const values=props.getProperties();
+  return clean(values[root+'c15_due_v1'])&&values['confirmed_input_v1_'+legacy.epoch+'_pending']===undefined&&
+   pinned.every(k=>values[k]===all[k]);
+ };
+ ok(bound(),'STALE');
+ if(!all[key]){
+  if(!_c46UnboundLegacyClear734_(all))return result('UNBOUND_LEGACY_BUSY');
+  if(action!=='SEED')return result('INACTIVE_ROUTE_NOT_PROVISIONED',true);
+  // Exact pre-reviewed namespace inventory. Never issue another ID or
+  // create immutable content while provisioning the passive route.
+  const t=_makeC4GasStorageTransport734_({...cfg,idBinding:undefined},_c46NativeProofPort734_(cfg));
+  const seeds=seedsFromGrant||_c46IdSeed734_(cfg,rec.inventory,t);
+  const expected={...all};
+  ok(c(_snapshotGasOwnerTriggerInventory_())===c(inventory),'UID_DRIFT');
+  io.tryLock(()=>{
+   ok(bound()&&_c46UnboundLegacyClear734_(props.getProperties())&&c(props.getProperties())===c(all),'RACE');
+   for(const [k,v] of Object.entries(seeds))ok(all[k]===undefined||all[k]===v,'SEED_CONFLICT');
+   for(const [k,v] of Object.entries(seeds)){
+    if(all[k]===undefined)props.setProperty(k,v);
+    expected[k]=v;
+   }
+   ok(bound()&&c(props.getProperties())===c(expected),'SEED_ACK');
+   try{props.setProperty(key,c(initial))}catch(err){if(props.getProperty(key)!==c(initial))throw err}
+   return true;
+  });
+  ok(props.getProperty(key)===c(initial),'ROUTE_ACK');
+ }
+ let state=route.read();
+ if(action==='SEED'&&state.mode==='LEGACY'&&state.binding===null&&c(state.claims)==='{}'&&
+    state.retainedPermit?.purpose===permit.purpose&&state.retainedPermit.scope===scope&&
+    state.retainedPermit.releaseSha!==pin.sha&&rec.replaces===state.retainedPermit.releaseSha&&
+    rec.approvedAt>state.retainedPermit.from){
+  ok(route.pin({until:Math.min(rec.until,live.controlUntil)})&&route.cas(state,
+    {...state,revision:state.revision+1,retainedPermit:permit},bound),'RENEWAL_RACE');
+  state=route.read();
+ }
+ ok(state.mode==='LEGACY'&&state.binding===null&&c(state.roles)===c(roles)&&c(state.retainedPermit)===c(permit)&&
+   c(state.claims)==='{}'&&bound(),'ROUTE');
+ if(action==='INSPECT'||action==='SEED')return result('INACTIVE_READY',true);
+ const cap=owner.withVerifiedReadFence(()=>owner.readBackupEvidenceCapture()),policy=owner.withVerifiedReadFence(()=>owner.readBackupPolicy());
+ ok(policy.folderId===cfg.externalFolderId&&!cap.controlChanged()&&bound(),'STORE');
+ const pins=v=>h([v.checkpointRef??null,v.pendingMarketReceipts.map(c).sort(),v.roots.map(c).sort()]);
+ const digest=pins(cap);
+ const cache=_c46RetainedHandoff734_(legacy,cfg,route,(guard,generation)=>{
+  const proof={..._c46NativeProofPort734_(cfg),generation:()=>generation,beforeCreate:p=>p==='appDataFolder'&&guard()&&bound()};
+  return _makeC4Storage734_(_makeC4GasStorageTransport734_(cfg,proof),cfg);
+ });
+ const stable=()=>bound()&&!cap.controlChanged()&&c(_snapshotGasOwnerTriggerInventory_())===c(inventory)&&
+  owner.withVerifiedReadFence(()=>pins(owner.readBackupEvidenceCapture())===digest);
+ const r=cache.run(cap,{page,now:env.now,until:now+180000,permit:()=>liveTime()&&!cap.controlChanged(),localGuard:bound,stable,maxRaw:24,metadata:_c46LocalPinMetadata734_,
+  backup:owner.openExternalBackup(policy),sourceGeneration:view.head.input.seq,verifierSha:cfg.verifierSha},action==='ADVANCE');
+ ok(stable(),'PIN_DRIFT');
+ return {...result(r.status??(r.counts.waiting?'WAIT':'RETAINED_VERIFIED'),true),counts:r.counts,metrics:r.metrics};
+}
+
+// The same release, index, lease and binding proof is required immediately
+// before opening the route and on every subsequent physical callback.
+function _c46ExecutionRelease734_(env,legacyCfg,store,state,start){
+ const c=_confirmedInputCanonical_,hash=v=>env.hash(c(v)),raw=c(state);
+ const prefix='confirmed_install_'+legacyCfg.epoch+'_',fail=k=>{throw Error('C46_OWNER_'+k)};
+ const key=prefix+(state.transferSha?'c46_release_'+state.transferSha:'c46_release_ref'),pin=env.get(key);
+ if(!pin)fail('RELEASE_REQUIRED');
+ const rec=_readJointCashRecord734_(env,legacyCfg,JSON.parse(pin),'c46-release-734');
+ if(state.transferSha&&(JSON.parse(pin).sha!==state.transferSha||!rec.decisionRef||!state.transferBase||
+   c(rec.transferBase)!==c(state.transferBase)||c(rec.config.transferBase)!==c(state.transferBase)||
+   rec.runtimeBodySha!==env.hash(_ownerC46Runtime734_.toString())))fail('TRANSFER');
+ const cfg=rec.config,base='portfolio_c4_'+state.epoch+'_c45_';
+ function verified(k,schema){
+  const text=env.get(base+k),v=JSON.parse(text||'null');
+  if(!v||v.schema!==schema||v.epoch!==state.epoch||c(v)!==text)fail('ROOT');
+  const {checksum,...body}=v;if(hash(body)!==checksum)fail('CHECKSUM');
+  return v;
+ }
+ const index=verified('index','C45_INDEX_ROOT_V1'),control=verified('control','C45_CONTROL_V1');
+ const proof=index.preflight,lease=control.lease,now=env.now();
+ if(![state.binding.proofSha,state.binding.seedSha,state.binding.preparedSha,rec.policySha,lease?.refSha,cfg?.verifierSha].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||
+    rec.scope!=='C46_REVIEWED_RELEASE_ONLY'||rec.ownerApproved!==true||!rec.approvalReceipt||
+    cfg?.integration!=='C46'||cfg.commonConnection!==true||cfg.projectId!==state.projectId||
+    cfg.epoch!==state.epoch||cfg.candidateSha!==state.candidateSha||c(rec.binding)!==c(state.binding)||
+    rec.dispatchUid!==state.roles.DISPATCH||rec.backupUid!==state.roles.BACKUP||
+    !Number.isSafeInteger(rec.approvedAt)||rec.approvedAt<=0||rec.approvedAt>now||!Number.isSafeInteger(rec.until)||rec.until<=now||
+    proof?.proofSha!==state.binding.proofSha||hash(proof.body)!==proof.proofSha||
+    proof.body.seedSha!==state.binding.seedSha||proof.body.candidateSha!==state.candidateSha||
+    proof.body.verifierSha!==cfg.verifierSha||control.policySha!==rec.policySha||lease?.policySha!==rec.policySha||
+    !Number.isSafeInteger(lease.until)||lease.until<=now||lease.until>rec.until||env.get(key)!==pin||
+    c(store.read())!==raw)fail('RELEASE_DRIFT');
+ const {budgetMs,saveReserveMs}=rec;
+ if(!Number.isSafeInteger(budgetMs)||budgetMs<=0||!Number.isSafeInteger(saveReserveMs)||saveReserveMs<10000||
+   !Number.isSafeInteger(start)||start>now)fail('BUDGET');
+ const hardEnd=Math.min(start+budgetMs,lease.until,rec.until);
+ if(hardEnd<=now+saveReserveMs)fail('BUDGET');
+ return {key,pin,rec,cfg,base,index,control,lease,now,saveReserveMs,hardEnd};
+}
+
+function _c46FenceTransition734_(action,env,legacyCfg,ports,cfg,store,state,snapshot){
+ const basis=snapshot?.basis||_c46LegacyBasis734_(env,legacyCfg,ports,PropertiesService.getScriptProperties().getProperties());
+ const c=_confirmedInputCanonical_;
+ if(basis.dueStatus!=='CURRENT'||basis.transitionUntil<=env.now()||c(basis.roles)!==c(state.roles))return false;
+ let end=basis.transitionUntil;
+ if(action==='ACTIVATE'){
+  const release=_c46ExecutionRelease734_(env,legacyCfg,store,state,env.now());
+  if(c(release.cfg)!==c(cfg)||release.rec.until>basis.a.expiresAt)return false;
+  if(state.retainedRef||cfg.legacyRetention){
+   const archive=cfg.legacyRetention,pin=archive?.pin;
+   if(!pin||c(pin.indexRef)!==c(state.retainedRef)||pin.folderId!==cfg.externalFolderId||
+     pin.verifierSha!==cfg.verifierSha||c(pin.idBinding)!==c(cfg.idBinding))return false;
+   const prefix='confirmed_install_'+legacyCfg.epoch+'_';
+   const inventory=()=>env.listBackupCollectionReceipts(prefix),checkpoint=()=>JSON.parse(env.get(prefix+'backup_evidence_checkpoint_v1')||'null');
+   const proof={..._c46NativeProofPort734_(cfg),generation:()=>null,beforeCreate:()=>false};
+   const storage=_makeC4Storage734_(_makeC4GasStorageTransport734_(cfg,proof),cfg);
+   const inv=_c46LegacyInventory734_(legacyCfg,cfg,{hash:env.hash,readLocal:storage.readLocal,inventory,checkpoint},pin);
+   if(inv.anchorSha!==archive.anchorSha||!_c46PreservationFits734_(release.index,t=>Utilities.newBlob(t).getBytes().length))return false;
+  }
+  const terms=_c46NativeTerms734_(env,legacyCfg,release.rec,state,release.control);
+  end=Math.min(end,release.hardEnd-release.saveReserveMs,terms.current.until);
+ }else if(action!=='DRAIN')return false;
+ return store.limitFence(end);
+}

@@ -46,11 +46,11 @@ f=setup({foreign:true,productionWriter:true});r=f.run('yearendPrices');assert.eq
 f=setup({zeroExisting:true,productionWriter:true});r=f.run('yearendPrices');assert.equal(r.available,0);assert.equal(f.stats().writes,0);assert.deepEqual(f.ph.rows,f.old);
 f=setup({zeroExisting:true,productionWriter:true,omitExistingGuard:true});r=f.run('yearendPrices');assert.equal(r.status,'error');assert.notDeepEqual(f.ph.rows,f.old,'regression oracle must expose the real upsert mutation without the new preflight');
 assert.match(source,/if \(params.action === 'issue507Maintenance'\) return jsonError\('POST_ONLY'\)/);
-const wf=fs.readFileSync('.github/workflows/issue-507-approved-maintenance.yml','utf8');
-assert.ok(wf.includes("github.event.workflow_run.event == 'workflow_run'"),'automatic GAS deployments arrive as workflow_run, not push');
-assert.ok(wf.includes("github.ref == 'refs/heads/main'"));
-assert.ok(wf.includes('APPROVED_PARENT: 04acdc28181d170f2f2800b22d165db914d6d884'));
-assert.ok(wf.includes('git rev-parse HEAD^')); 
+const workflow=fs.readFileSync('.github/workflows/issue-507-approved-maintenance.yml','utf8');assert.ok(workflow.includes('environment: portfolio-production-gas'));
+assert.ok(workflow.includes("github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'"));
+assert.ok(workflow.includes('default: false'));
+assert.ok(workflow.includes("github.event_name == 'workflow_dispatch' && inputs.apply && '1' || '0'"));
+assert.doesNotMatch(workflow,/github\.event\.workflow_run|APPROVED_PARENT|REVIEWED_PARENT_SHA|steps\.first|^  (push|schedule|workflow_run):/m);
 
 // End-to-end protocol test: client -> real doPost parser -> real request
 // authentication -> real maintenance -> persisted queue -> real status route.

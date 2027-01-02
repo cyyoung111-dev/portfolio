@@ -1,0 +1,246 @@
+// Isolated end-to-end rehearsal of the existing source publication,
+// joint outcome journal, Writer and independently read-back evaluation.
+// A preview is not publication authority. The separate synthetic review
+// models a precise versioned evaluation approval, not a live final seal.
+// Never install this module or use real financial records as a fixture.
+function _makeConfirmedC734VersionedRehearsal_(cfg,port,io){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),copy=x=>JSON.parse(c(x));
+ const fail=x=>{throw Error('C734_FINAL_REHEARSAL_'+x);},hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),day=x=>typeof x==='string'&&
+  /^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const out=(outcome,extra={})=>({outcome,...extra,productionFinancialWrite:false,productionPublicationAuthorized:false,eodVerified:false});
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||port?.scope!=='C734_FINANCIAL_FIXTURE_ONLY'||io?.scope!=='C734_VERSIONED_REHEARSAL_ONLY'||
+    ['now','readApproval','readVerifiedPublication','readLinkedReceipt','inspectFence','withVerifiedReadFence','verifyPublicationWriteAuthority',
+      'readJournal','writeJournal','mayStart'].some(k=>typeof io[k]!=='function')||typeof io.credential!=='string')fail('CONFIG');
+ const hash=port.hash,digest=x=>hash(c(x)),sorted=rows=>rows.slice().sort((a,b)=>a[1].localeCompare(b[1])),auth={epoch:cfg.epoch,credential:io.credential};
+ const authority=_makeConfirmedInputAuthority_(port,cfg),pendingRecovery=_makeConfirmedC734PendingRecovery_(cfg,port,authority),writer=_makeConfirmedInputSnapshotWriter_(authority.io,cfg),calculator=_makeConfirmedFinancialCalculator_();
+ let reusable=null,metrics={validated:0,reused:0,fresh:0};
+ const calculationKey=args=>digest([args.kind,args.date,args.calculationVersion,args.manifest]);
+ const coordinator=_makeConfirmedCalculationCoordinator_(writer,hash,args=>{
+  const p=reusable;reusable=null;
+  if(p&&p.key===calculationKey(args)&&digest(p.result.rows)===p.rowsSha){metrics.reused++;return copy(p.result);}
+  metrics.fresh++;return calculator(args);
+ });
+ function approval(){
+  const a=io.readApproval(),b=a?.body;
+  if(!b||a.sha!==digest(b)||b.scope!=='C734_VERSIONED_EVALUATION_SHADOW_ONLY'||b.ownerReviewed!==true||
+     b.semantics!=='VERSIONED_EVALUATION_NOT_EOD'||!day(b.date)||!hex(b.policySha)||!hex(b.controlSha)||
+     !hex(b.previewKey)||!hex(b.rowsSha)||!hex(b.storedRowsSha)||!hex(b.batchSha)||!hex(b.publicationReceiptSha)||!hex(b.publicationBodySha)||
+     !hex(b.capturedHeadSha)||!hex(b.nextSource?.manifestSha)||!hex(b.expectedSource?.manifestSha)||
+     b.nextSource.sourceGeneration!==b.expectedSource.sourceGeneration+1||
+     !Number.isSafeInteger(b.approvedAt)||!Number.isSafeInteger(b.expiresAt)||b.approvedAt>io.now()||io.now()>=b.expiresAt||
+     b.expiresAt>cfg.approvedUntil)return null;
+  return a;
+ }
+ const identity=(date,expected,next)=>digest(['C734_VERSIONED_EVAL',cfg.epoch,date,expected,next]);
+ const live=()=>{
+  const a=authority.inspect(),f=io.inspectFence();
+  return {source:a.source,pending:a.pending,singleWriter:f?.singleWriter===true&&f?.ownerVerified===true,
+   controlSha:f?.controlSha,headSha:digest(a.head)};
+ };
+ function admission(j){
+  const a=approval(),b=a?.body,f=live();
+  return !!b&&a.sha===j.reviewSha&&b.date===j.date&&b.policySha===j.policySha&&b.controlSha===j.controlSha&&
+   b.previewKey===j.previewKey&&b.rowsSha===j.calculationRowsSha&&b.storedRowsSha===j.impacts[0].rowsSha&&b.batchSha===j.batchSha&&b.publicationReceiptSha===j.publicationReceiptSha&&
+   b.publicationBodySha===j.publicationBodySha&&same(b.expectedSource,j.expectedSource)&&same(b.nextSource,j.nextSource)&&
+   f.pending===false&&f.singleWriter===true&&f.controlSha===j.controlSha&&same(f.source,j.expectedSource)&&f.headSha===b.capturedHeadSha;
+ }
+ function currentApprovalForEvaluation(j){
+  const a=approval(),f=live();
+  return !!a&&a.sha===j.reviewSha&&f.pending===false&&f.singleWriter===true&&f.controlSha===j.controlSha&&same(f.source,j.nextSource);
+ }
+ function prepare(preview,a){
+  const b=a.body;
+  if(!preview||preview.outcome!=='SOURCE_CONFIRMED_UNPUBLISHED_PREVIEW'||preview.financialWrite!==false||
+     preview.publicationAuthorized!==false||preview.committed!==false||preview.eodVerified!==false||
+     preview.date!==b.date||preview.previewKey!==b.previewKey||preview.rowsSha!==b.rowsSha||preview.capturedHeadSha!==b.capturedHeadSha||
+     !Array.isArray(preview.rows)||digest(preview.rows)!==b.rowsSha||digest(sorted(preview.rows))!==b.storedRowsSha||
+     hash(JSON.stringify([{date:b.date,rows:preview.rows}]))!==b.batchSha||!same(preview.source,b.expectedSource)||!same(preview.candidateSource,b.nextSource)||
+     !same(_confirmedInputManifest_(preview.candidateBundle,hash).source,b.nextSource))fail('PREVIEW_BINDING');
+  const data={},evidence={};for(const [k,v] of Object.entries(preview.candidateBundle.inputs)){const {data:d,...p}=v;data[k]=d;evidence[k]=p;}
+  if(digest({data,evidence,targetDates:[b.date]})!==b.publicationBodySha)fail('REVIEW_BODY');
+  const f=live();if(!same(f.source,b.expectedSource)||f.headSha!==b.capturedHeadSha||f.pending!==false||!f.singleWriter||f.controlSha!==b.controlSha)return null;
+  return {date:b.date,policySha:b.policySha,controlSha:b.controlSha,reviewSha:a.sha,evidenceSha:b.publicationBodySha,
+   expectedSource:b.expectedSource,nextSource:b.nextSource,impacts:[{date:b.date,rowsSha:b.storedRowsSha}],calculationRowsSha:b.rowsSha,batchSha:b.batchSha,previewKey:b.previewKey,
+   publicationReceiptSha:b.publicationReceiptSha,publicationBodySha:b.publicationBodySha};
+ }
+ function linked(j){
+  // Separate reviewed linked publication receipt, not deduced solely from
+  // a source manifest or a preview. The real authority provides readback.
+  const r=io.readLinkedReceipt(j);
+  if(!r||r.verified!==true||r.receiptSha!==j.publicationReceiptSha||r.reviewSha!==j.reviewSha||
+     !same(r.expectedSource,j.expectedSource)||!same(r.nextSource,j.nextSource)||!same(r.dates,[j.date]))return null;
+  const a=authority.inspect();
+  if(a.pending||!same(a.source,j.nextSource))return null;
+  return {verified:true,source:a.source,reviewSha:r.reviewSha,publicationSha:r.receiptSha,dates:r.dates};
+ }
+ function impact(j,cmt,allowCommittedPending=false){
+  if(!allowCommittedPending&&port.getPending()!==null)fail('PENDING_RECONCILIATION');
+  const cap=writer.captureState({action:'read',...auth}),head=cap.head,snap=cap.snapshot;
+  if(!allowCommittedPending&&port.getPending()!==null)fail('PENDING_RECONCILIATION');
+  if(!same(head.source,j.nextSource)||!same(_confirmedInputManifest_(cap.bundle,hash).source,j.nextSource))fail('INPUT_DRIFT');
+  const key=_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',j.date,j.nextSource,hash);
+  const receipt=snap.journal.find(x=>x.eventId===key);
+  if(!receipt)return {verified:true,source:head.source,publicationSha:cmt.publicationSha,checks:[{date:j.date,state:'PENDING'}]};
+  const rows=snap.rows.filter(r=>r[0]===j.date);
+  if(!same(receipt.source,j.nextSource)||!same(receipt.dates,[j.date])||!hex(receipt.batchSha)||
+     receipt.batchSha!==j.batchSha||digest(sorted(rows))!==j.impacts[0].rowsSha)fail('RECEIPT_DRIFT');
+  return {verified:true,source:head.source,publicationSha:cmt.publicationSha,snapshotDigest:head.digest,checks:[{date:j.date,state:'VERIFIED',rowsSha:digest(sorted(rows))}]};
+ }
+ function publish(j){
+  if(!admission(j))fail('ADMISSION');
+  let capture=null;
+  const r=_publishConfirmedReviewedInputs_(authority,{
+   hash,withVerifiedReadFence:io.withVerifiedReadFence,verifyPublicationWriteAuthority:()=>{
+    if(!admission(j))fail('WRITE_AUTHORITY');io.verifyPublicationWriteAuthority(j);
+   },
+   readVerifiedPublication(){
+    const p=io.readVerifiedPublication(j);
+    if(!p||p.receiptSha!==j.publicationReceiptSha||!same(p.expectedSource,j.expectedSource)||!same(p.targetDates,[j.date])||
+       digest({data:p.data,evidence:p.evidence,targetDates:p.targetDates})!==j.publicationBodySha)fail('PUBLICATION_BINDING');
+    return p;
+   },
+   c734IsolatedVersionedEvaluation:true,
+   onValidatedCalculation({args,result,source}){
+    if(!same(source,j.nextSource)||args.date!==j.date||result.confirmed!==true||digest(result.rows)!==j.calculationRowsSha||digest(sorted(result.rows))!==j.impacts[0].rowsSha)fail('CALCULATION_BINDING');
+    metrics.validated++;capture={key:calculationKey(args),result:copy(result),rowsSha:j.calculationRowsSha};
+   }
+  });
+  if(r.outcome!=='PERSISTED'||!same(r.source,j.nextSource)||!capture)fail('SOURCE_COMMIT');
+  // Memory-only and only after the original publisher independently
+  // verified source readback. Lost/expired invocation recomputes once.
+  reusable=capture;
+ }
+ function run(req,preview=null){
+  if(!req||!day(req.date)||!req.expectedSource||!req.nextSource)return out('REQUEST_HELD');
+  reusable=null;metrics={validated:0,reused:0,fresh:0}; // no reuse across scheduled ticks
+  const key=identity(req.date,req.expectedSource,req.nextSource),prior=io.readJournal(key);
+  let j=prior?.intent||null;
+  if(!prior){const a=approval();if(!a||!preview)return out('AWAITING_SEPARATE_VERSIONED_APPROVAL');
+   j=prepare(preview,a);if(!j)return out('ADMISSION_HELD');
+  }
+  if(!j||j.date!==req.date||!same(j.expectedSource,req.expectedSource)||!same(j.nextSource,req.nextSource))fail('JOURNAL_IDENTITY');
+  // An exact post-head acknowledgement loss can be reconciled without
+  // another financial write. Require the same still-valid separate
+  // reviewed authorization and original linked receipt, current exclusive
+  // authority, plus the actual authority's independently verified marker.
+  if(prior&&authority.inspect().pending){
+   const a=approval(),f=io.inspectFence(),r=io.readLinkedReceipt(j);
+   if(!a||a.sha!==j.reviewSha||f?.ownerVerified!==true||f.singleWriter!==true||f.controlSha!==j.controlSha||
+      r?.verified!==true||r.receiptSha!==j.publicationReceiptSha||r.reviewSha!==j.reviewSha||
+      !same(r.expectedSource,j.expectedSource)||!same(r.nextSource,j.nextSource)||!same(r.dates,[j.date]))
+    return out('PENDING_READ_ONLY_RECONCILIATION',{key});
+   const proof=pendingRecovery.inspect(j.date);
+   if(proof.decision==='COMMITTED_PENDING_VERIFIED'&&same(proof.source,j.nextSource)){
+    if(proof.pending.objects[0].kind==='snapshot'){
+     const s=impact(j,{publicationSha:r.receiptSha},true);
+     if(s.checks[0].state!=='VERIFIED'||proof.snapshotDigest!==s.snapshotDigest)
+      return out('PENDING_READ_ONLY_RECONCILIATION',{key});
+    }
+    io.withVerifiedReadFence(()=>{io.verifyPublicationWriteAuthority(j);pendingRecovery.recover(j.date,proof.evidenceSha);});
+   }else{
+    const p=proof;
+    if(p.decision!=='UNCOMMITTED_OBJECT_VERIFIED'||!same(p.source,j.nextSource))return out('PENDING_READ_ONLY_RECONCILIATION',{key});
+    if(p.kind==='input'){
+     if(!same(p.previousSource,j.expectedSource)||digest(p.head)!==a.body.capturedHeadSha)return out('PENDING_READ_ONLY_RECONCILIATION',{key});
+    }else{
+     if(!same(p.previousSource,j.nextSource)||p.event?.eventId!==_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',j.date,j.nextSource,hash)||
+        p.event.batchSha!==j.batchSha||p.targetRowsSha!==j.impacts[0].rowsSha)return out('PENDING_READ_ONLY_RECONCILIATION',{key});
+    }
+    io.withVerifiedReadFence(()=>{io.verifyPublicationWriteAuthority(j);pendingRecovery.recover(j.date,p.evidenceSha);});
+   }
+  }
+  // Already completed receipts are historical if the source moved.
+  if(prior?.state==='VERIFIED_READBACK'){
+   if(!same(live().source,j.nextSource))return out('HISTORICAL_RECEIPT_NOT_CURRENT',{key});
+   const cmt=linked(j);if(!cmt)return out('COMMIT_READBACK_HELD',{key});
+   const p=impact(j,cmt);if(p.checks[0].state!=='VERIFIED')return out('EVALUATION_READBACK_HELD',{key});
+   return out('VERSIONED_EVALUATION_READBACK',{key,source:j.nextSource,reused:true,rowsSha:j.impacts[0].rowsSha,calculations:{...metrics}});
+  }
+  if(prior?.state==='PERSISTED'&&!same(live().source,j.nextSource))return out('IMPACT_SOURCE_CHANGED_REVIEW_REQUIRED',{key});
+  const state=_runJointScheduledOutcome734_(j.date,prior?null:j,{
+   now:io.now,readJournal:()=>io.readJournal(key),writeJournal:v=>io.writeJournal(key,v),inspect:live,inspectCommit:linked,
+   verifyAdmission:admission,publish,readImpact:impact,canEvaluate:(_date,j)=>currentApprovalForEvaluation(j),
+   evaluate(date,j){
+    if(!currentApprovalForEvaluation(j))fail('EVALUATION_APPROVAL');
+    return coordinator.run({...auth,kind:'DAILY_CLOSE',date,expectedSource:j.nextSource});
+   },
+   budget:{scheduled:true,allowInlineJointEvaluation:true,mayStart:io.mayStart}
+  });
+  if(state.outcome==='VERIFIED_READBACK')return out('VERSIONED_EVALUATION_READBACK',{key,source:j.nextSource,rowsSha:j.impacts[0].rowsSha,reused:false,calculations:{...metrics}});
+  return out(state.outcome,{key,phase:state.phase??null,candidateSource:j.nextSource,calculations:{...metrics}});
+ }
+ return Object.freeze({run});
+}
+
+// Recovery is an isolated supplemental adapter over the real original
+// authority's locked verified reads. Its checksum-pinned historical body
+// remains unchanged. Only a separately reviewed exact already-created
+// object may be reconnected; no creation or speculative retry.
+function _makeConfirmedC734PendingRecovery_(cfg,port,authority){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hash=port.hash,digest=x=>hash(c(x));
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),fail=x=>{throw Error('C734_PENDING_RECOVERY_'+x);};
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||port?.scope!=='C734_FINANCIAL_FIXTURE_ONLY'||typeof authority?.io?.lock!=='function')fail('CONFIG');
+ function inspectLocked(date){
+  const h=port.getHead(),p=port.getPending(),held=()=>({decision:'HOLD_UNCERTAIN'});
+  if(p===null)return {decision:'NO_PENDING'};
+  if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+'T00:00:00Z'))||
+     new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date||!h||p.epoch!==cfg.epoch||!Array.isArray(p.objects)||p.objects.length!==1)
+   return held();
+  // All currently linked input/snapshot identities and bytes are verified
+  // by the original authority under its own ScriptLock.
+  const input=authority.io.readCommittedInputs(),source=_confirmedInputManifest_(input,hash).source,snapshot=authority.io.readState();
+  const o=p.objects[0];
+  if(!o||!['input','snapshot'].includes(o.kind)||!hex(o.sha)||!Number.isSafeInteger(o.seq)||
+     o.name!=='portfolio-confirmed-'+cfg.epoch+'-'+o.kind+'-'+o.seq+'-'+o.sha+'.json')return held();
+  if(p.revision===h.revision&&h[o.kind].sha===o.sha&&h[o.kind].name===o.name&&h[o.kind].seq===o.seq){
+   if(!same(port.getHead(),h)||!same(port.getPending(),p))fail('DRIFT');
+   const proof={decision:'COMMITTED_PENDING_VERIFIED',head:h,pending:p,source,snapshotDigest:snapshot.digest,snapshotSource:snapshot.source};
+   return {...proof,evidenceSha:digest(proof)};
+  }
+  if(p.revision!==h.revision+1||o.seq!==h[o.kind].seq+1||typeof port.findObjects!=='function')return held();
+  const hits=port.findObjects(o.name);
+  if(!Array.isArray(hits)||hits.length!==1)return held();
+  const ref={id:hits[0].id,name:hits[0].name,seq:o.seq,sha:o.sha};
+  if(!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id||'')||ref.name!==o.name)return held();
+  const f=port.readObject(ref);
+  if(!f||f.name!==ref.name||typeof f.text!=='string'||hash(f.text)!==ref.sha)fail('RAW_DIGEST');
+  const raw=JSON.parse(f.text);
+  if(raw.epoch!==cfg.epoch||raw.kind!==o.kind||raw.seq!==o.seq)fail('IDENTITY');
+  let nextSource=source,nextSnapshot=snapshot,event=null;
+  if(o.kind==='input'){
+   nextSource=_confirmedInputManifest_(raw.value,hash).source;
+   if(nextSource.sourceGeneration!==source.sourceGeneration+1||raw.value.generation!==o.seq)return held();
+  }else{
+   nextSnapshot=raw.value;
+   if(!nextSnapshot||nextSnapshot.epoch!==cfg.epoch||nextSnapshot.schema!==1||nextSnapshot.generation!==o.seq||
+      !same(nextSnapshot.source,source)||!Array.isArray(nextSnapshot.journal)||nextSnapshot.journal.length!==snapshot.journal.length+1||
+      !same(nextSnapshot.journal.slice(0,-1),snapshot.journal)||
+      hash(JSON.stringify(_verifyIndependentSnapshotRows_(nextSnapshot.rows)))!==nextSnapshot.digest)return held();
+   event=nextSnapshot.journal.at(-1);
+   if(!event||event.generation!==o.seq||!hex(event.payloadSha)||event.beforeDigest!==snapshot.digest||event.afterDigest!==nextSnapshot.digest||
+     !['PERSISTED','UNCHANGED'].includes(event.outcome)||(event.outcome==='UNCHANGED')!==(event.beforeDigest===event.afterDigest)||
+     !same(event.source,source)||!same(event.dates,[date])||!hex(event.batchSha)||
+     !same(nextSnapshot.rows.filter(x=>x[0]!==date),snapshot.rows.filter(x=>x[0]!==date)))return held();
+  }
+  if(!same(port.getHead(),h)||!same(port.getPending(),p))fail('DRIFT');
+  const proof={decision:'UNCOMMITTED_OBJECT_VERIFIED',head:h,pending:p,candidate:{...h,revision:p.revision,[o.kind]:ref},kind:o.kind,
+   previousSource:source,source:nextSource,snapshotDigest:nextSnapshot.digest,event,
+   targetRowsSha:digest(nextSnapshot.rows.filter(r=>r[0]===date).sort((a,b)=>a[1].localeCompare(b[1])))};
+  return {...proof,evidenceSha:digest(proof)};
+ }
+ return Object.freeze({
+  inspect:date=>authority.io.lock(()=>inspectLocked(date)),
+  recover(date,evidenceSha){return authority.io.lock(()=>{
+   const p=inspectLocked(date);
+   if(!hex(evidenceSha)||p.evidenceSha!==evidenceSha||!['COMMITTED_PENDING_VERIFIED','UNCOMMITTED_OBJECT_VERIFIED'].includes(p.decision))fail('EVIDENCE');
+   if(p.decision==='UNCOMMITTED_OBJECT_VERIFIED'){
+    port.setHead(p.candidate);
+    if(!same(port.getHead(),p.candidate)||!same(port.getPending(),p.pending)||
+       !same(_confirmedInputManifest_(authority.io.readCommittedInputs(),hash).source,p.source)||
+       authority.io.readState().digest!==p.snapshotDigest)fail('READBACK');
+   }
+   port.setPending(null);if(port.getPending()!==null||!same(port.getHead(),p.candidate??p.head))fail('READBACK');
+   return {outcome:'PREEXISTING_OBJECT_RECONCILED',source:p.source,financialObjectCreated:false,pending:false};
+  });}
+ });
+}

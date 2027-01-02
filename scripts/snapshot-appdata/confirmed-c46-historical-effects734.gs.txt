@@ -1,0 +1,158 @@
+// Immutable historical readback is not a Writer authorization. Select proof
+// by recorded schema, never by a calendar date, age, or a journal state label.
+function _c46HistoricalEffects734_(env,cfg,snapshot,live,batch,baseline){
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+  day=_makeConfirmedCanonicalDayValidator_(),ok=(x,k)=>{if(!x)throw Error('C46_EFFECT_'+k)},root='confirmed_install_'+cfg.epoch+'_';
+ ok(live.pending===false&&snapshot.generation===live.snapshotGeneration&&Array.isArray(snapshot.rows)&&Array.isArray(snapshot.journal)&&
+  snapshot.digest===env.hash(JSON.stringify(_verifyIndependentSnapshotRows_(snapshot.rows))),'SNAPSHOT');
+ const rows=new Map(),entries=new Map(),cache=new Map(),rawEvidence=new Map(),verified=new Map(),pins=new Map(),effects=[];
+ function add(m,k,v){const a=m.get(k)??[];a.push(v);m.set(k,a);}
+ for(const row of snapshot.rows)add(rows,row[0],row);
+ for(const e of snapshot.journal)for(const d of e.dates)add(entries,d,e);
+ function pin(k){const raw=batch[root+k]??null;ok(env.get(root+k)===raw,'PIN');pins.set(k,raw);return raw;}
+ const readEnv={...env,readAppData(ref){
+  const key=c(ref);if(rawEvidence.has(key))return rawEvidence.get(key).file;
+  const file=env.readAppData(ref);ok(file?.name===ref.name&&typeof file.text==='string'&&env.hash(file.text)===ref.sha,'EVIDENCE_DIGEST');
+  // This exact byte witness is copied only into the private cold archive.
+  rawEvidence.set(key,{ref,file});return file;
+ }};
+ function read(ref,kind){
+  const key=c([kind,ref]);if(!cache.has(key))cache.set(key,_readJointCashRecord734_(readEnv,cfg,ref,kind));return cache.get(key);
+ }
+ function witness(date,source){
+  const rs=rows.get(date)??[],hits=entries.get(date)??[],e=hits[0];
+  ok(rs.length>0&&hits.length===1&&e.outcome==='PERSISTED'&&same(e.dates,[date])&&same(e.source,source)&&
+   hex(source?.manifestSha)&&hex(source?.ledgerSha)&&hex(source?.navSha)&&Number.isSafeInteger(source.sourceGeneration)&&
+   source.sourceGeneration<=snapshot.source.sourceGeneration&&Number.isSafeInteger(e.generation)&&e.generation>=2&&e.generation<=snapshot.generation&&
+   e.eventId===_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,env.hash)&&hex(e.beforeDigest)&&hex(e.afterDigest)&&
+   e.batchSha===env.hash(JSON.stringify([{date,rows:rs}]))&&e.payloadSha===env.hash(JSON.stringify([cfg.epoch,e.eventId,e.generation-1,
+    e.beforeDigest,{ledgerSha:source.ledgerSha,navSha:source.navSha,manifestSha:source.manifestSha,sourceGeneration:source.sourceGeneration},[{date,rows:rs}]])),'ROW_JOURNAL');
+  return {date,rowsSha:h(rs),eventId:e.eventId,journalSha:h(e),entry:e};
+ }
+ function sourcePair(before,after){return hex(before?.manifestSha)&&hex(after?.manifestSha)&&hex(before.ledgerSha)&&hex(before.navSha)&&hex(after.ledgerSha)&&hex(after.navSha)&&
+  Number.isSafeInteger(before.sourceGeneration)&&after.sourceGeneration===before.sourceGeneration+1;}
+ function legacyJoint(date,j){
+  ok(j.targetDate===date&&!j.intent&&hex(j.policySha)&&hex(j.followupPlanSha)&&hex(j.closeoutRefSha)&&hex(j.controlSha)&&
+   sourcePair(j.expectedSource,j.source)&&same(j.impactDates,[date]),'LEGACY_SHAPE');
+  const w=witness(date,j.source),v=read(j.reviewRef,'publication-review'),p=v.jointMarketReview734,required=['closingPrices','fundUnits','fx','ledger','nav','referenceData'];
+  ok(v.ownerReviewed===true&&v.sourceEvidenceVerified===true&&!v.policyApproval&&same(v.expectedSource,j.expectedSource)&&
+   p?.scope==='EXACT_JOINT_MARKET_DAY734'&&p.date===date&&p.controlSha===j.controlSha&&hex(p.reviewSha)&&
+   same(p.refs?.map(x=>x.kind).sort(),required)&&Array.isArray(v.targets)&&v.targets.filter(t=>t.route==='DEVICE').length===1&&
+   v.targets.every(t=>t.confirmed===true&&t.date===date&&t.reviewSha===p.reviewSha&&same(t.source,j.source)),'LEGACY_REVIEW');
+  const impactSha=h([{date,rowsSha:w.rowsSha}]);ok(p.impactSha===impactSha,'LEGACY_IMPACT');
+  const proofs=[],independent=[];
+  for(const x of p.refs.slice().sort((a,b)=>a.kind.localeCompare(b.kind))){
+   const k=x.kind,r=read(x.ref,'joint-input-evidence-734');
+   ok(r.ownerReviewed===true&&r.component===k&&r.targetDate===date&&r.coverageThrough===date&&
+    r.controlSha===j.controlSha&&same(r.expectedSource,j.expectedSource)&&hex(r.independentEvidenceSha)&&
+    ['CHANGED_VERIFIED','UNCHANGED_VERIFIED','CARRY_VERIFIED'].includes(r.status)&&same(v.data[k],r.data)&&
+    same(v.evidence[k],r.evidence)&&r.evidence?.confirmed===true&&r.evidence.contentSha===h(r.data),'LEGACY_COMPONENT');
+   proofs.push({kind:k,status:r.status,receiptSha:x.ref.sha,proofSha:r.independentEvidenceSha,
+    ...(r.status==='CARRY_VERIFIED'?{valueDate:r.valueDate,carryApprovalSha:r.carryApprovalSha}:{})});
+   if(['ledger','fundUnits','referenceData'].includes(k)){
+    ok(r.status==='UNCHANGED_VERIFIED'&&r.evidenceRefs?.length===1&&r.evidenceRefs[0].sha===j.closeoutRefSha&&
+     r.independentEvidenceSha===j.closeoutRefSha,'LEGACY_CLOSEOUT_REF');
+    independent.push(r.evidenceRefs[0]);
+   }
+  }
+  ok(independent.length===3&&independent.every(r=>same(r,independent[0]))&&
+   p.reviewSha===h({date,source:j.expectedSource,controlSha:j.controlSha,next:j.source,proofs,impactSha}),'LEGACY_REVIEW_DIGEST');
+  const close=read(independent[0],'joint-closeout-evidence-734');
+  ok(close.scope==='EXACT_INDEPENDENT_CLOSEOUT734'&&close.ownerReviewed===true&&close.targetDate===date&&same(close.expectedSource,j.expectedSource)&&
+   ['ledger','fundUnits','referenceData'].every(k=>close.components?.[k]?.sha===v.evidence[k].contentSha),'LEGACY_CLOSEOUT');
+  const ready=read(v.operatingReadinessRef,'operating-readiness-review');
+  ok(ready.scope==='EXACT_SOURCE_DATE_REGULAR_ROUTE_LEASE_REBIND'&&ready.sourceEvidenceVerified===true&&ready.date===date&&
+   same(ready.source,j.source)&&ready.rowsSha===w.rowsSha,'LEGACY_READINESS');
+  return {w,proof:h(['LEGACY_JOINT_SCHEMA',j,w.journalSha,independent[0],v.operatingReadinessRef])};
+ }
+ function intentJoint(date,j){
+  const i=j.intent;
+  ok(i?.date===date&&hex(j.publicationSha)&&hex(i.controlSha)&&hex(i.policySha)&&hex(i.evidenceSha)&&
+   i.reviewRef?.sha===i.reviewSha&&sourcePair(i.expectedSource,i.nextSource)&&i.impacts?.length===1&&
+   i.impacts[0].date===date&&hex(i.impacts[0].rowsSha),'JOINT_INTENT');
+  const w=witness(date,i.nextSource),r=read(i.reviewRef,'publication-review'),a=r.policyApproval;
+  ok(i.impacts[0].rowsSha===w.rowsSha&&r.sourceEvidenceVerified===true&&a?.sourceKind==='JOINT_CASH'&&a.date===date&&
+   a.policyRef?.sha===i.policySha&&a.jointEvidenceRef?.sha===i.evidenceSha&&a.controlSha===i.controlSha&&
+   a.impactSha===h(i.impacts)&&same(a.expectedSource,i.expectedSource)&&same(a.nextSource,i.nextSource)&&same(r.expectedSource,i.expectedSource)&&
+   Array.isArray(r.targets)&&r.targets.filter(x=>x.route==='DEVICE'&&x.confirmed===true&&x.date===date&&same(x.source,i.nextSource)&&x.reviewSha===i.evidenceSha).length===1,
+   'JOINT_REVIEW');
+  const evidence=read(a.jointEvidenceRef,'joint-cash-evidence-734');
+  ok(evidence.date===date&&evidence.policyRef?.sha===i.policySha&&evidence.controlSha===i.controlSha&&
+   same(evidence.source,i.expectedSource)&&same(evidence.nextSource,i.nextSource)&&
+   _verifyJointCashRecord734_(readEnv,cfg,r,false)===true,'JOINT_REVIEW_EVIDENCE');
+  return {w,proof:h(['JOINT_INTENT_SCHEMA',j,w.journalSha,a.jointEvidenceRef])};
+ }
+ function archive(date){
+  const prefix='archive_day_'+date;
+  const get=(suffix,kind)=>{const raw=pin(prefix+suffix);ok(raw!==null,'ARCHIVE_MEMBER');const ref=JSON.parse(raw);return {ref,v:read(ref,kind)};};
+  const link=get('','archive-day-734'),restore=get('_restore','archive-day-restore-734'),consent=get('_consent','archive-day-consent-734'),
+   publication=get('_publish','archive-day-publish-734'),saved=get('_save','archive-day-save-734'),p=restore.v.proof;
+  ok(p?.date===date&&sourcePair(p.base,p.source)&&p.archiveSha===link.ref.sha&&hex(p.controlSha)&&hex(p.rowsSha)&&
+   link.v.scope==='ARCHIVE_REPLAY_ONLY'&&link.v.ownerReviewed===true&&link.v.date===date&&same(link.v.expectedSource,p.base)&&
+   link.v.controlSha===p.controlSha&&restore.v.scope==='EXACT_ARCHIVE_DAY_734'&&restore.v.ownerReviewed===true&&restore.v.action==='restore'&&
+   restore.v.date===date&&restore.v.readbackVerified===true&&same(restore.v.restored,p)&&hex(restore.v.archiveRef?.sha)&&
+   consent.v.scope==='ARCHIVE_EXACT_RECOVERY_CONSENT_734'&&consent.v.ownerReviewed===true&&consent.v.date===date&&same(consent.v.proof,p)&&
+   same(consent.v.linkRef,link.ref)&&same(consent.v.restoreRef,restore.ref)&&consent.v.backupSha===restore.v.archiveRef.sha&&
+   typeof consent.v.approvalReceipt==='string'&&consent.v.approvalReceipt&&Number.isSafeInteger(consent.v.reviewedAt)&&
+   Number.isSafeInteger(consent.v.expiresAt)&&consent.v.reviewedAt<consent.v.expiresAt&&consent.v.reviewedAt<=env.now(),'ARCHIVE_LINK');
+  const w=witness(date,p.source);
+  ok(w.rowsSha===p.rowsSha&&p.head?.digest===w.entry.beforeDigest&&p.head.generation+1===w.entry.generation,'ARCHIVE_READBACK');
+  for(const [action,item] of [['publish',publication],['save',saved]]){
+   const v=item.v;
+   ok(v.scope==='EXACT_ARCHIVE_DAY_734'&&v.ownerReviewed===true&&v.date===date&&v.action===action&&same(v.proof,p)&&
+    v.archiveSha===restore.v.archiveRef.sha&&same(v.consentRef,consent.ref)&&Number.isSafeInteger(v.reviewedAt)&&v.reviewedAt>=consent.v.reviewedAt&&
+    v.reviewedAt<=env.now()&&Number.isSafeInteger(v.notBefore)&&v.notBefore>=v.reviewedAt&&
+    Number.isSafeInteger(v.expiresAt)&&v.expiresAt>v.notBefore&&v.expiresAt<=consent.v.expiresAt,'ARCHIVE_APPROVAL');
+  }
+  return {w,proof:h(['ARCHIVE_SCHEMA',link.ref,restore.ref,consent.ref,publication.ref,saved.ref,w.journalSha])};
+ }
+ let priorBaseline;
+ function baselineDate(date){
+  if(priorBaseline===undefined)priorBaseline=baseline();
+  if(!priorBaseline)return null;
+  const oldRows=priorBaseline.rows.filter(r=>r[0]===date);
+  if(!oldRows.length||!same(oldRows,rows.get(date)??[]))return null;
+  const oldEntries=priorBaseline.journal.filter(j=>j.dates.includes(date));
+  if(!same(oldEntries,entries.get(date)??[]))return null;
+  return {proof:h(['RESTORED_BASELINE',date,priorBaseline.digest,h(oldRows),h(oldEntries)])};
+ }
+ function result(date){
+  if(verified.has(date))return verified.get(date);
+  ok(day(date),'DATE');
+  const raw=pin('joint_market734_'+date),j=JSON.parse(raw||'null'),prefix='archive_day_'+date;
+  const sides=['','_restore','_consent','_publish','_save'].map(k=>pin(prefix+k));
+  let result=null;
+  if(raw!==null){
+   ok(j&&['PERSISTED','VERIFIED_READBACK'].includes(j.state)&&
+    (j.state!=='VERIFIED_READBACK'||Number.isSafeInteger(j.verifiedAt)&&j.verifiedAt<=env.now()),'FINANCE_UNCERTAIN');
+   result=j.intent?intentJoint(date,j):legacyJoint(date,j);
+  }
+  if(sides.some(v=>v!==null)){
+   const archiveResult=archive(date);
+   if(result)ok(result.w.rowsSha===archiveResult.w.rowsSha&&result.w.journalSha===archiveResult.w.journalSha,'DOUBLE_EFFECT');
+   result={...archiveResult,proof:h([result?.proof??null,archiveResult.proof])};
+  }
+  if(!result&&(rows.has(date)||entries.has(date)))result=baselineDate(date);
+  if(!result&&(rows.has(date)||entries.has(date)))throw Error('C46_EFFECT_DETACHED_RESULT');
+  const v={date,proof:result?.proof??null,journalSha:h(raw),readOnly:true,
+   classification:result?'HISTORICAL_READBACK_VERIFIED':'UNSTARTED_NO_EFFECT'};
+  verified.set(date,v);return v;
+ }
+ // Only the two effect families with actual transition risk are opened.
+ // Existing terminal unrelated pins remain in the aggregate exact digest.
+ const keys=Object.keys(batch).filter(k=>k.startsWith(root)&&/^(rolling734_|pilot734_|market_source_|market_replay_|joint_auto_|joint_market734_|archive_day_)/.test(k.slice(root.length))).sort();
+ const archiveDates=new Set();
+ for(const key of keys){
+  const suffix=key.slice(root.length),raw=batch[key],v=/^(rolling734_|pilot734_|joint_market734_|archive_day_)/.test(suffix)?JSON.parse(raw):null;
+  if(/^archive_day_\d{4}-\d{2}-\d{2}(?:_|$)/.test(suffix)){
+   ok(/^archive_day_\d{4}-\d{2}-\d{2}(?:_(restore|consent|publish|save))?$/.test(suffix)||!['STARTED','PERSISTED'].includes(v?.state),'ARCHIVE_UNKNOWN');
+   archiveDates.add(suffix.slice(12,22));
+  }else if(/^joint_market734_\d{4}-\d{2}-\d{2}$/.test(suffix)&&['STARTED','PERSISTED'].includes(v?.state)){
+   const p=result(suffix.slice(16));ok(p.proof,'FINANCE_UNCERTAIN');effects.push([suffix,p.proof]);
+  }else if(/^(rolling734_|pilot734_|joint_market734_|archive_day_)/.test(suffix)&&['STARTED','PERSISTED'].includes(v?.state))ok(false,'FINANCE_UNCERTAIN');
+ }
+ for(const date of [...archiveDates].sort()){const p=result(date);ok(p.proof,'ARCHIVE_RECONCILE');effects.push(['archive_day_'+date,p.proof]);}
+ function stable(){for(const [k,v] of pins)ok(env.get(root+k)===v,'PIN_DRIFT');}
+ stable();
+ return {result,stable,effects,evidence:()=>[...rawEvidence.values()].map(x=>({ref:x.ref,text:x.file.text})).sort((a,b)=>a.ref.sha.localeCompare(b.ref.sha)),effectsSha:h([keys.map(k=>[k,h(batch[k])]),effects])};
+}

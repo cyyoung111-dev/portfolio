@@ -1,0 +1,194 @@
+// C4 independent backup receipt coordinator. Proofs belong to a specific
+// immutable head and private external object version, not to a growing
+// global revalidation cache. A generation receipt is externally restored
+// without any primary AppData proof index.
+function _makeC4Backup734_(transport,control,cfg){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),fail=k=>{throw Error('C4_BACKUP_'+k);},ok=(x,k)=>{if(!x)fail(k);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ ok(control&&['nextBackup','commitBackup','resetBackup'].every(k=>typeof control[k]==='function'),'CONTROL');
+ let job=null,prior=null,priorLoaded=false,pendingReceipt=null;const batch=new Map(),known=new Map();
+ const month=x=>typeof x==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x);
+ function monthIndex(){
+  if(!prior||!job?.previousReceipt)return [];
+  const priorIndex=prior.monthIndex??[];
+  ok(Array.isArray(priorIndex)&&priorIndex.length<=24,'MONTH_INDEX');
+  const map=new Map();
+  for(const entry of priorIndex){
+   ok(Array.isArray(entry)&&entry.length===2&&month(entry[0])&&!map.has(entry[0])&&entry[1]?.kind==='backupReceipt'&&
+     hex(entry[1].sha)&&typeof entry[1].externalId==='string'&&typeof entry[1].externalVersion==='string','MONTH_INDEX');
+   map.set(entry[0],entry[1]);
+  }
+  const months=prior.schema==='C41_WINDOW'?prior.groups.map(g=>g.month):[prior.month];
+  for(const m of months.filter(month))map.set(m,job.previousReceipt);
+  return [...map].sort((a,b)=>b[0].localeCompare(a[0])).slice(0,24);
+ }
+ const ref=(kind,body)=>({kind,sha:transport.hash(c({epoch:cfg.epoch,kind,body}))});
+ function decode(text){const a=JSON.parse(text);return a.body}
+ function loadPrior(){
+  if(priorLoaded)return;
+  priorLoaded=true;
+  if(cfg.rawProofs)for(const p of cfg.rawProofs())known.set(p.sha,p);
+  if(!job?.previousReceipt)return;
+  const p=decode(storage.readExternal(job.previousReceipt));
+  ok(['C4_BACKUP_RECEIPT_V1','C41_WINDOW'].includes(p?.schema)&&Array.isArray(p.proofs)&&p.proofs.length<=552&&p.head&&hex(p.head.sha),'PRIOR_RECEIPT');
+  prior=p;
+  for(const x of (p.shared||[])){
+   ok(x?.ref&&x.sha===x.ref.sha&&p.groups.some(g=>g.members.includes(x.sha)),'SHARED_PROOF');
+   known.set(x.sha,x);
+  }
+  for(const x of p.proofs){ok(x&&x.ref&&x.sha===x.ref.sha&&(!known.has(x.sha)||same(known.get(x.sha).ref,x.ref)),'PROOF');known.set(x.sha,x);}
+ }
+ const proofPort={
+  readProofs(refs){loadPrior();return refs.map(r=>known.get(r.sha)).filter(p=>p&&refs.some(r=>same(r,p.ref)))},
+  commitProof(p){
+   ok(job&&p&&p.ref&&p.sha===p.ref.sha,'PROOF');
+   if(p.ref.kind!=='backupReceipt'){batch.set(p.sha,p);known.set(p.sha,p);}
+   return true;
+  }
+ };
+ const storage=_makeC4Storage734_({...transport,...proofPort},cfg);
+ function nextBackup(){
+  const j=control.nextBackup();
+  job=j&&!j.preparing?j:null;prior=null;priorLoaded=false;pendingReceipt=null;known.clear();batch.clear();return j;
+ }
+ function verifyExternalBatch(refs){
+  const verified=storage.verifyExternalBatch(refs,true);
+  for(const r of verified){const p=known.get(r.sha);ok(p&&same(p.ref,r),'REUSE_PROOF');batch.set(r.sha,p);}
+  return verified;
+ }
+ function verifyRestoreManifest(head,m,refs,budget=null){
+  const allow=()=>!budget||budget.allow?.()===true,defer=()=>({status:'DEFERRED'});
+  if(!allow())return defer();
+  ok(job&&same(job.head,head)&&Array.isArray(refs)&&refs.length<=552,'JOB');
+  loadPrior();
+  if(!same(prior?.head??null,m.previous??null))fail('PREDECESSOR_RECEIPT');
+  // Earlier completed proof pages are bounded by this one generation, not
+  // all of history. Recheck metadata versions once at closure. If derived
+  // proof pages are lost or versions drift, restart just this backup cursor.
+  let page=job.proofPage??null,cursor=job.cursor,steps=0;const older=new Map();
+  try{
+   while(page){
+    if(!allow())return defer();
+    if(++steps>552)fail('PROOF_CHAIN');
+    const p=decode(storage.readLocal(page));
+    ok(p?.schema==='C4_BACKUP_PROOF_PAGE_V1'&&same(p.head,head)&&p.end===cursor&&Number.isSafeInteger(p.start)&&p.start<p.end&&
+      Array.isArray(p.proofs)&&p.proofs.length===p.end-p.start&&p.proofs.length<=16,'PROOF_PAGE');
+    for(const x of p.proofs){ok(x?.ref&&x.sha===x.ref.sha&&!older.has(x.sha),'PROOF_PAGE');older.set(x.sha,x);known.set(x.sha,x);}
+    cursor=p.start;page=p.prior;
+   }
+   ok(cursor===0,'PROOF_PAGE_GAP');
+  }catch(_){return {status:'REVALIDATE'};}
+  const oldRefs=[...older.values()].map(x=>x.ref);
+  for(let i=0;i<oldRefs.length;i+=16){
+   if(!allow())return defer();
+   const a=oldRefs.slice(i,i+16),v=storage.verifyExternalBatch(a);
+   if(v.length!==a.length)return {status:'REVALIDATE'};
+  }
+  const all=new Map([...older,...batch]);
+  ok(all.size===refs.length&&refs.every(r=>all.has(r.sha)&&same(all.get(r.sha).ref,r)),'COVERAGE');
+  const body={schema:'C4_BACKUP_RECEIPT_V1',head,priorReceipt:job.previousReceipt??null,month:m.month,monthIndex:monthIndex(),
+   proofs:refs.map(r=>all.get(r.sha))};
+  const r=ref('backupReceipt',body),text=c({epoch:cfg.epoch,kind:r.kind,body});
+  // The independent receipt's own exact-byte readback is required before
+  // ACK; it has no primary dependency.
+  if(!allow())return defer();
+  const saved=storage.ensureExternal(r,text);ok(saved.verified===true&&same(saved.ref,r)&&saved.text===text,'RECEIPT_READBACK');
+  pendingReceipt={...r,externalId:saved.externalId,externalVersion:saved.externalVersion};return true;
+ }
+ function commitBackup(j,next,done){
+  ok(job&&same(job,j)&&Number.isSafeInteger(next)&&next>=j.cursor,'CURSOR');
+  if(done){ok(pendingReceipt,'RECEIPT_REQUIRED');return control.commitBackup(j,next,true,pendingReceipt);}
+  const proofs=[...batch.values()];ok(proofs.length===next-j.cursor&&proofs.length>0&&proofs.length<=16,'PAGE_COVERAGE');
+  const body={schema:'C4_BACKUP_PROOF_PAGE_V1',head:j.head,start:j.cursor,end:next,prior:j.proofPage??null,proofs};
+  const r=ref('backupProofPage',body),text=c({epoch:cfg.epoch,kind:r.kind,body}),saved=storage.ensureLocal(r,text);
+  return control.commitBackup(j,next,false,saved.ref);
+ }
+ function window(j,groups,items,limit,budget=null){
+  const allow=()=>!budget||budget.allow?.()===true,defer=()=>({status:'RESUME',reason:'TIME_BUDGET',candidate:true});
+  if(!allow())return defer();
+  ok(same(job,j)&&items.length<=552&&limit<=16&&j.cursor<items.length,'WINDOW');
+  loadPrior();
+  if(!allow())return defer();
+  const hash=x=>transport.hash(c(x)),heads=groups.map(g=>g.head);
+  let previous=prior?.head??null;
+  for(const g of groups){ok(same(g.previous,previous),'WINDOW_LINEAGE');previous=g.head;}
+  const coverage=hash([groups,items]),start=j.cursor;
+  let link=null,check;
+  if(start){
+   let page;
+   if(!allow())return defer();
+   try{
+    page=j.proofPage?.kind==='backupWindowCursor'?j.proofPage:decode(storage.readLocal(j.proofPage));
+    ok(page.coverage===coverage&&page.end===start&&page.link,'CURSOR');
+    link=page.link;check=decode(storage.readExternal(link));
+    ok(check.schema==='C41_PAGE'&&check.coverage===coverage&&check.end===start&&check.start>=0&&
+     check.proofs.length===start-check.start&&check.proofs.length>0&&check.proofs.length<=16,'LINK');
+    for(const [i,p] of check.proofs.entries()){
+     ok(same(p.ref,items[check.start+i]),'PAGE_SCOPE');known.set(p.sha,p);
+    }
+   }catch(_){
+    ok(control.resetBackup(j),'RESET');
+    return {status:'RESUME',reason:'PAGE_REDISCOVERY',candidate:true};
+   }
+   if(!allow())return defer();
+   const last=items.slice(check.start,start);
+   if(storage.verifyExternalBatch(last).length!==last.length){
+    const previous=check.start===0?null:(page.before??{kind:'backupWindowCursor',coverage,end:check.start,link:check.link});
+    ok(control.rewind(j,check.start,previous),'REWIND');
+    return {status:'RESUME',reason:'VERSION_DRIFT',candidate:true};
+   }
+  }
+  if(!allow())return defer();
+  const slice=items.slice(start,start+limit),stable=verifyExternalBatch(slice);
+  const unresolved=[];for(const ref of slice.filter(r=>!stable.some(x=>same(x,r)))){
+   if(!allow())return defer();unresolved.push({ref,text:storage.readLocal(ref)});
+  }
+  if(!allow())return defer();
+  try{storage.ensureExternalBatch(unresolved,allow);}catch(e){if(budget&&e?.message==='C4_STORAGE_WRITE_SCOPE'&&!allow())return defer();throw e;}
+  const proofs=slice.map(r=>batch.get(r.sha));
+  ok(proofs.every((p,i)=>p&&same(p.ref,slice[i]))&&batch.size===slice.length,'MEMBERS');
+  const end=start+slice.length,done=end===items.length;
+  // The preceding page was checked on entry. At close walk older pages
+  // against the immutable coverage; never infer their versions from the tip.
+  const shared=[];
+  if(done&&link){
+   let older=check,remaining=start;
+   while(older){
+    if(!allow())return defer();
+    ok(older.schema==='C41_PAGE'&&older.coverage===coverage&&older.end===remaining&&
+      older.start>=0&&older.start<remaining&&older.proofs.length===remaining-older.start,'HISTORY');
+    for(const [i,p] of older.proofs.entries()){
+     ok(same(p.ref,items[older.start+i])&&p.sha===p.ref.sha,'HISTORY_MEMBER');
+     known.set(p.sha,p);
+     if(['referenceData','opening','rawPack'].includes(p.ref.kind)&&shared.length<16)shared.push(p);
+    }
+    if(remaining!==start&&storage.verifyExternalBatch(items.slice(older.start,remaining)).length!==older.proofs.length){
+     ok(control.resetBackup(j),'DRIFT_RESET');
+     return {status:'RESUME',reason:'EARLY_VERSION_DRIFT',candidate:true};
+    }
+    remaining=older.start;
+    older=older.link?decode(storage.readExternal(older.link)):null;
+   }
+   ok(!remaining,'COVERAGE_GAP');
+  }
+  const body={...(shared.length?{shared}:{}),schema:done?'C41_WINDOW':'C41_PAGE',coverage,start,end,link,proofs,
+   ...(done?{head:previous,groups,priorReceipt:j.previousReceipt,count:items.length,monthIndex:monthIndex()}:{})};
+  if(!allow())return defer();
+  const r=ref('backupReceipt',body),text=c({epoch:cfg.epoch,kind:r.kind,body}),saved=storage.ensureExternal(r,text);
+  ok(saved.verified&&saved.text===text,'WINDOW_READBACK');
+  const anchor={...r,externalId:saved.externalId,externalVersion:saved.externalVersion};
+  if(!allow())return defer();
+  if(done)ok(control.commitWindow(j,heads,anchor),'WINDOW_CAS');
+  else{
+   // The independent external page already contains the complete proof
+   // list, coverage and previous pinned link. Inline the small cursor in
+   // existing CAS; no duplicate primary pointer object or re-read.
+   const cursor={kind:'backupWindowCursor',coverage,end,link:anchor};
+   ok(control.commitBackup(j,end,false,cursor),'PAGE_CAS');
+  }
+  return {status:done?'BACKED_UP':'RESUME',generations:done?heads.length:0,reused:stable.length,written:slice.length-stable.length,candidate:true};
+ }
+ return {...storage,nextBackup,verifyExternalBatch,verifyRestoreManifest,commitBackup,
+  window:cfg.windows?window:null,following:()=>job.following||[],
+  resetBackup:j=>control.resetBackup(j)};
+}

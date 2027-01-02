@@ -81,11 +81,6 @@ assert.ok(deployedAt>0,'current GAS deploy must remain callable');
 assert.ok(!deployment.includes('run: node scripts/diagnose-krx-held-coverage.mjs'),
  'obsolete Oct 2026 KRX one-off readback must not run on current GAS deployment');
 assert.doesNotMatch(generic,/node scripts\/diagnose-krx-held-coverage\.mjs/);
-const holidayWorkflow=fs.readFileSync('.github/workflows/krx-holiday-september-readonly.yml','utf8');
-assert.match(holidayWorkflow,/node scripts\/diagnose-krx-held-coverage\.mjs --dates "2026-10-16"/);
-assert.match(holidayWorkflow,/node scripts\/diagnose-krx-operational\.mjs --dates "2026-10-16"/);
-assert.match(holidayWorkflow,/name: 2026-10-09~11 holiday and 2026-09-15~16 snapshot readonly proof\n\s+if: always\(\)/,
-  'snapshot diagnostic must run when Oct 16 official 37-code coverage is missing');
-assert.doesNotMatch(holidayWorkflow,/node scripts\/finalize-krx-october-verified-markers\.mjs/,
-  'targeted Oct 16 diagnostic must not clear recovery markers');
+// Completed historical holiday workflow is retired; shared coverage tests remain.
+assert.ok(!fs.existsSync('.github/workflows/krx-holiday-september-readonly.yml'));
 console.log('KRX 37-code aggregate operational read-only and auth contract passed');

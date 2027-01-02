@@ -1,0 +1,542 @@
+{
+  "base": "fcee64a7e75af4af2a4006f78a15ffbf8bae42d0",
+  "candidateOnly": true,
+  "algorithm": "SHA-256 UTF-8 function declaration LF",
+  "fileSha": "6553e7da24dc1f6a7d378d291f930e9a3d05b12ae84bcca7ff0b7465da066208",
+  "functions": [
+    {
+      "name": "_c2Store734_",
+      "sha": "120da61a031e3a0920cb87a983aa26f3a5c145acf491406994020b1b2427eb68",
+      "baseSha": null
+    },
+    {
+      "name": "_c2Migration734_",
+      "sha": "b2ad9cefb32abbb566862b6d381d8a8e983c555e60d5c94c32f863b03ada6e5e",
+      "baseSha": null
+    },
+    {
+      "name": "_c2Owner734_",
+      "sha": "e1aec03969b98dd27369e03f81553239d4b63bc384533644903da2ad13e7232e",
+      "baseSha": null
+    },
+    {
+      "name": "_c2SourceResult734_",
+      "sha": "ad3b599d1e875d0107c48229b7552c49d3c92788ffe95bab545f1ff4909111d6",
+      "baseSha": null
+    },
+    {
+      "name": "_c2Dispatcher734_",
+      "sha": "401755255c5856fbc0e2004966cb7d247407f1c1367242d0e02c724b0b396527",
+      "baseSha": null
+    },
+    {
+      "name": "_c2RawNode734_",
+      "sha": "2142d60e7ce0c3e68c65f3c713b158edd75b3cc9695f8ea41e02d1fb992f7fef",
+      "baseSha": null
+    },
+    {
+      "name": "_c2RawStep734_",
+      "sha": "6fabdc72d4fbba71477961f8e1ec999e518346b6c8c8d7d9e4b974addbfe4b3e",
+      "baseSha": null
+    },
+    {
+      "name": "_c2Backup734_",
+      "sha": "74f92ecbd33588e6a0946e86d4d69798a0feebaa641cce5a4010be4662f52657",
+      "baseSha": null
+    },
+    {
+      "name": "_c2ResumeRaw734_",
+      "sha": "7b8da6381f3c21be5fddb7e4b058629dc9c70d93e4693458b95f45d2c78b68e1",
+      "baseSha": null
+    },
+    {
+      "name": "_c2Transition734_",
+      "sha": "79afd063629ae2658b94cdc727d21dfbc2807a0207e93c2b32b659e2ecc054b9",
+      "baseSha": null
+    },
+    {
+      "name": "runConfirmedC15Dispatcher734",
+      "sha": "7ab835111d7a3b6f24842667ae77a8c5ab7bf0cd207e0af6386a0b069be4ad55",
+      "baseSha": "06862a366e6ac56e46e8fc432a11d2c6b998744379fdeec978da69aea4233a1f"
+    },
+    {
+      "name": "_runConfirmedScheduledBackup_",
+      "sha": "477fa59786f47748cc0b479c38069505d2fcd11d2a0b78146e534e13790bbc1e",
+      "baseSha": "0555f5f7b8314ceb77036fca74d901b046226ad2a3bb4ff778338dd66741e7f6"
+    },
+    {
+      "name": "_ownerExecuteJointScheduledCashGas734_",
+      "sha": "427fd64ff95f861d77ee7663e9f5f9092545b6f448d526b4238cc3704d1698ab",
+      "baseSha": "632834f34cd7f1d49193f04676a36d2fb5da16a3183109637fdd281a27c204bf"
+    },
+    {
+      "name": "_c2CodeSha734_",
+      "sha": "9632571b5489e736514f34c9d21af15f170a5422aac4c0deea33febc1e7f52bc",
+      "baseSha": null
+    },
+    {
+      "name": "_c2RetainedSource734_",
+      "sha": "acaa03727d6fa04e337005efa5f051a5de5742162062abf98dd3aed7deecba75",
+      "baseSha": null
+    },
+    {
+      "name": "_c2ExactDomesticScope734_",
+      "sha": "8833edb8f891950c225a7d6b1eadbbc8ce5f1f721db0931c16f4c526c42aec4c",
+      "baseSha": null
+    },
+    {
+      "name": "_c2ExactFinanceRecovery734_",
+      "sha": "88349ca639231bf431126b00693b0d894ca55c51d479a8e57fc497696931e250",
+      "baseSha": null
+    },
+    {
+      "name": "_c2CommitRoute734_",
+      "sha": "4d9163ff59bb420c065b38aa78830cbc78a105e817393642a4b60eccb9fbeccd",
+      "baseSha": null
+    },
+    {
+      "name": "_ownerCollectKmbMar734_",
+      "baseSha": "04635c24c34a15e2eec8dca19ab35d53abdb2873cc0a68550cdd8cad65b9bc7b",
+      "sha": "50cb349b28e69f68d7aae9dc0de9e814a34d91cc0c59ec1f91c338226faa12df"
+    },
+    {
+      "name": "_ownerCollectKmbDatedMar734_",
+      "baseSha": "43c95d66f4a3e52d5d3e7b6a63aec0170ec5a9efa3a77effe67d8a661882e9f2",
+      "sha": "428de584a54e12a7c8b68d1ad64a59bf7114f34d3529a92cc79637073c806ae0"
+    },
+    {
+      "name": "_c2Succession734_",
+      "baseSha": null,
+      "sha": "9377a7c7a4e5523b3bf74920f48afcbfaf2a20df89176451e53a3eb50b337459"
+    }
+  ],
+  "dependencies": {
+    "_confirmedC15ExactTask734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "37260b1635bca74a09a56c5483c580ecba5be002d452748ee26d96de0ebf09ff"
+    },
+    "_confirmedC15Pending734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "ee561d6a5fd2fb9911d738b3ad20f0ebd148784e5b5685187f72bdbae2de51bf"
+    },
+    "_confirmedC15Route734_": {
+      "file": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "sha": "2c6341c7f363804e29347afad6b92f1c8b5afec3c198390fcbfebc199e29e8d4"
+    },
+    "_dispatchConfirmedC15Owner734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "88e734357c049f01380080b2cd644b062d27a4b5ed320d11a9f35e3c8165e9a8"
+    },
+    "_confirmedC15OwnerState734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "cef09b8155f0ca5b3ba88c7432d2677efde1cdfc43de8478c28669896403d985"
+    },
+    "_confirmedC15NavBatchReadback734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "f63d08406572a70d9c17288a6bfd5bf667a93231ba2db29abfd9448da96be55a"
+    },
+    "_confirmedC15PhaseBudget734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "19eb851d65aea11f1d7e47ee577d1dadeb952d0f372aa2ce8cd81d520dbaa43d"
+    },
+    "_confirmedC15ScopedBudget734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "cb5bf7eeb24895a8dd072901a2179097cb29bf07536868ba98d3ee2f6ad6bb8a"
+    },
+    "_confirmedC15MaintenanceAck734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "33eda81691564856a4caf777c87f6347afb375bee69bfcc1161733f515d0356a"
+    },
+    "_confirmedC15CloseReplay734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "13fd910dd9acdcd8edf3e97b02adeb2a461cf9fc11afd72e14bf6a9ece9559ab"
+    },
+    "_confirmedC15VerifiedEvaluation734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "47e54eb639ed3f11b87481fe23c911067d6de1c4f1f77a5eb036dc3a5aea80a7"
+    },
+    "_confirmedC15JointProgress734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "d61c0990cd6615ad27593bd39f0e2f5113f9661b0d6232cd5a2a802de02cf03e"
+    },
+    "_confirmedC15VerifiedTask734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "9a3b728ee1dbb3f5d8ec57ce0e2c10305b2bff6338f19bdf04a12fa0241ffd2a"
+    },
+    "_confirmedC15RestoreModeAllowed734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "daae237bd4b2f5f0127bd7ff33cdbcb558752d8e19db3415b0f8ffdf28a3d8aa"
+    },
+    "_confirmedC15RestoreAnchor734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "b4be77419bfc7c4f381b946c13bf298eb64316a44c2aad0aebcb961a94ee4e8f"
+    },
+    "_confirmedC15VerifyContinuity734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "bd58da9aac8cdf99f19494ef057d7cee03305963bbb56b040ce4948c4a07aeb0"
+    },
+    "_confirmedC15SuccessorSlots734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "c3c59055cc2637f4d632815f724bb70493e208011cf8209bdc3dede2e405ff37"
+    },
+    "_runConfirmedC15Owner734_": {
+      "file": "confirmed-c15-dependency734.gs.txt",
+      "sha": "b35a120d64fcc5d57b64b7b158ecd5f7b79184f517188e219428c2e65e94092f"
+    },
+    "_refreshConfirmedC15Projection734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "b9790adc65f731cab839f454c54a8f07a6cbd29e1b4650329e8cacf93d80217a"
+    },
+    "_ownerRunConfirmedC15SuccessorGas734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "6490cf853f2c0ca4ab853e8b5143f1554c06780bd4e437fdf974db026039f771"
+    },
+    "_confirmedC15Historical734_": {
+      "file": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha": "2fbe9788bb3157a5e18c09af973b745bcd1f4a408b1feadfa009d4f22762f27e"
+    },
+    "_confirmedInputGasPort_": {
+      "file": "confirmed-c15-market-valuation734.gs.txt",
+      "sha": "028969f53bbabf08338b10034f45534b4a87da9a971366a93a8ff5b6303f5b48"
+    },
+    "_readJointRollingDomesticCoverage734_": {
+      "file": "confirmed-c15-evidence-sweep734.gs.txt",
+      "sha": "2536bfe15b04dd491272f382e9b9a8977152389d7bf611f70f49cf3cfe43e50e"
+    },
+    "_prepareJointScheduledLiveCandidate734_": {
+      "file": "confirmed-c15-evidence-sweep734.gs.txt",
+      "sha": "52c186d8ed047a2e689d927db6c4ca4e6b5c016b2f28911a0cdfdaa655ba386e"
+    },
+    "_jointOutstandingCashDates734_": {
+      "file": "confirmed-c15-market-valuation734.gs.txt",
+      "sha": "2be9d484072c649edeb89dc9c75437373d45cda2756616a386aaa19ce5924725"
+    },
+    "_selectJointRollingDueDate734_": {
+      "file": "confirmed-c15-market-valuation734.gs.txt",
+      "sha": "d150b57d7bf91f090181f2231274264dcf94818bfbe3492dbecfbaa3cea797f3"
+    },
+    "_verifyJointCashRecord734_": {
+      "file": "confirmed-c15-market-valuation734.gs.txt",
+      "sha": "931bc30aa0485e47b2b456bb1be1612c2e2d46bd80fb6472c0642bbf7a90abd6"
+    },
+    "_rollingPublicationConsumerSha734_": {
+      "file": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "sha": "26de1f43296e04d2bf59f3de28624a78fc23a9dbfa91a8db4b69b93352456594"
+    },
+    "_openConfirmedPortableEvidence734_": {
+      "file": "confirmed-c15-market-valuation734.gs.txt",
+      "sha": "374c2ca5402dc79422cfc28ac0fae0995f6655bfabccb249af229b801f8fc1b7"
+    },
+    "_readC15RetainedPredecessorFx734_": {
+      "file": "confirmed-c15-evidence-sweep734.gs.txt",
+      "sha": "b39fdae00cdcf8b9cf1216c18d1b47521436ba34f4f3c3f8ce6fc994190ba5cf"
+    },
+    "_c15JointImmutableReadEnv734_": {
+      "file": "confirmed-c15-evidence-sweep734.gs.txt",
+      "sha": "7bf77ef451c0cc911d1b2d9da78c93d4f4da863ac9c6bf805f2917c42143a503"
+    },
+    "_prepareJointYearEndCashCandidate734_": {
+      "file": "confirmed-c15-evidence-sweep734.gs.txt",
+      "sha": "7043569d13e7839547a8024c0b96baf3aca964219e36e268b324af6e6c8efdad"
+    },
+    "_prepareJointScheduledCashCandidate734_": {
+      "file": "confirmed-c15-evidence-sweep734.gs.txt",
+      "sha": "adf7b53392b58d174734953459eca99c4fa0fe8c5db3bb5b7f064bfc9fa388f4"
+    },
+    "_c15ExactApprovedSourceOnly734_": {
+      "file": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "sha": "96cf8b6b3eea1d5cf7ae6d90caf135d7432081da70cbf4265b2f2c927c6eef2c"
+    },
+    "_confirmedC15Index734_": {
+      "file": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "sha": "de3d833536251de25a6592cd17317f41236d5e2f6dadee48413564d7f585beea"
+    },
+    "_confirmedC15CompileWindows734_": {
+      "file": "confirmed-c15-reviewed-source-poll734.gs.txt",
+      "sha": "d38238011ec08ecd1b33576625f2ff07e69672241eebc99481c47f1319630aa8"
+    },
+    "_independentDomesticCloseCodes734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "c6c86ed0ef76e376b0996bd17abfaca750afbd4be186f773ac43a9a1965f8a61"
+    },
+    "_scheduledMarketJobs734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "8932290a97b7f6112ffdf95c5ddbf09bbd91848b4a9ea8b8377a1c93610f2b06"
+    },
+    "_ownerIssueMarketDateExtracts734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "aa1fd6a1e4cfe5c827218cad66ec2640a2a576d24ed41f142c1c068cd52e610d"
+    },
+    "_verifyRollingUnchangedExtract734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "b8893e23abd78f42934d82a792a1cedc6d888a5adbf4a487cd4f204348b0ab4c"
+    },
+    "_jointDomesticCloseCoverage734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "378b4197974d4ff30d2468c743166825b4ed1608be4e47b2570e1f5b3f77fef6"
+    },
+    "_readJointCashRecord734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "e5da2648648ea6b74851967f4713436f2beafd0bff4678e3e0aae471eeaa415a"
+    },
+    "_confirmedInputManifest_": {
+      "file": "confirmed-input-manifest.gs.txt",
+      "sha": "3052dee97f4f6349f369610360de0d4d2b37a1674d90ae071e9a9a0b8b0bb611"
+    },
+    "_issueJointCashRecord734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "906d5e30f526b43269b6a103cdd4b6243af3e3699a30da36bdb6882422959d56"
+    },
+    "_jointScheduledProcessStatus734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "5a3046d1cf0b57d4e827c038a8a3f23e816f7fdfbed4a29c245798138c490b16"
+    },
+    "_confirmedNoUsCoverageRequired_": {
+      "file": "confirmed-input-manifest.gs.txt",
+      "sha": "c5102bf78d5403af10e2efb1b8e6282348a3375409e4ff6530e4ff43f29a2f09"
+    },
+    "_confirmedC15GasPorts734_": {
+      "file": "confirmed-c2-legacy-fence734.gs.txt",
+      "sha": "5169b0f9e74a75294b813d865c8ad7bad6f9a3b5db324725ef964c046ca1f79c"
+    },
+    "_ownerCollectJointMorningKmbGas734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "cd967cbaeb10bb09d19612ec4e285c412d4ad3ec93fb0f75d883cd0bed9125fe"
+    },
+    "_selectJointRollingKmbTarget734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "6f994c2b287e294795618a91f4f386efd1b68f210f4a9acdbd8f63ea61ebc099"
+    },
+    "_verifyJointMorningKmb734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "72d70272204618b0b8ff435042aa850ea24f1694979d1f63321e8d580de0975a"
+    },
+    "_jointYearEndKmbTerms734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "98b1cf527cc5789045eb0196aa5613121d0cc37cd2c7a5e1492723c6e792b51a"
+    },
+    "_jointUnstartedRetryAllowed734_": {
+      "file": "confirmed-source-publication.gs.txt",
+      "sha": "2a3053e1738358bc66f66d22bf6cbc62b8c66f412f37a9f361280fd0a88b33c4"
+    }
+  },
+  "integratedSelection": {
+    "installedBase": "a538b868036d49d57559702b25e64f9065489112",
+    "requiresWholeMixedImage": true,
+    "requiresActualOwnerReadback": true,
+    "notInstalled": true,
+    "declarations": [
+      {
+        "name": "_c15ExactApprovedSourceOnly734_",
+        "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+        "before": null,
+        "after": "96cf8b6b3eea1d5cf7ae6d90caf135d7432081da70cbf4265b2f2c927c6eef2c"
+      },
+      {
+        "name": "_confirmedC15Index734_",
+        "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+        "before": "d8f7408ffd99830b5b346ece523b51ffcfe610fbab950678f035a6b24b076b6e",
+        "after": "de3d833536251de25a6592cd17317f41236d5e2f6dadee48413564d7f585beea"
+      },
+      {
+        "name": "_makeConfirmedC15Adapter734_",
+        "overlay": "confirmed-c15-source-frontier734.gs.txt",
+        "before": "ccce3ac63e19708b0c872f5c94239aa550d613c424703fbc7516c6fd7f3a0f36",
+        "after": "cbd531e1996bcf7e4019e7ca27321e86a590db39f2fc7a6b6b2f7fd6a2d3b625"
+      },
+      {
+        "name": "_rollingPublicationConsumerSha734_",
+        "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+        "before": "05d438c67901f9e8874000ef0f570d00f1d7d988f97f44e13e4dd0b9aa258dbb",
+        "after": "26de1f43296e04d2bf59f3de28624a78fc23a9dbfa91a8db4b69b93352456594"
+      },
+      {
+        "name": "_confirmedC15Route734_",
+        "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+        "before": "eda38072c167adcece6e4dfcac8c66ad49ef196acfd578b290e9d6ca941b66a9",
+        "after": "2c6341c7f363804e29347afad6b92f1c8b5afec3c198390fcbfebc199e29e8d4"
+      },
+      {
+        "name": "_confirmedC15CompileWindows734_",
+        "overlay": "confirmed-c15-reviewed-source-poll734.gs.txt",
+        "before": "87a5ed883576fe6a257a2b861dd22b8b44628ffdaf24b759509a6c7b5a1d3360",
+        "after": "d38238011ec08ecd1b33576625f2ff07e69672241eebc99481c47f1319630aa8"
+      },
+      {
+        "name": "_c2Store734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "120da61a031e3a0920cb87a983aa26f3a5c145acf491406994020b1b2427eb68"
+      },
+      {
+        "name": "_c2Migration734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "b2ad9cefb32abbb566862b6d381d8a8e983c555e60d5c94c32f863b03ada6e5e"
+      },
+      {
+        "name": "_c2Owner734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "e1aec03969b98dd27369e03f81553239d4b63bc384533644903da2ad13e7232e"
+      },
+      {
+        "name": "_c2SourceResult734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "ad3b599d1e875d0107c48229b7552c49d3c92788ffe95bab545f1ff4909111d6"
+      },
+      {
+        "name": "_c2Dispatcher734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "401755255c5856fbc0e2004966cb7d247407f1c1367242d0e02c724b0b396527"
+      },
+      {
+        "name": "_c2RawNode734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "2142d60e7ce0c3e68c65f3c713b158edd75b3cc9695f8ea41e02d1fb992f7fef"
+      },
+      {
+        "name": "_c2RawStep734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "6fabdc72d4fbba71477961f8e1ec999e518346b6c8c8d7d9e4b974addbfe4b3e"
+      },
+      {
+        "name": "_c2Backup734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "74f92ecbd33588e6a0946e86d4d69798a0feebaa641cce5a4010be4662f52657"
+      },
+      {
+        "name": "_c2ResumeRaw734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "7b8da6381f3c21be5fddb7e4b058629dc9c70d93e4693458b95f45d2c78b68e1"
+      },
+      {
+        "name": "_c2Transition734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "79afd063629ae2658b94cdc727d21dfbc2807a0207e93c2b32b659e2ecc054b9"
+      },
+      {
+        "name": "runConfirmedC15Dispatcher734",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": "06862a366e6ac56e46e8fc432a11d2c6b998744379fdeec978da69aea4233a1f",
+        "after": "7ab835111d7a3b6f24842667ae77a8c5ab7bf0cd207e0af6386a0b069be4ad55"
+      },
+      {
+        "name": "_runConfirmedScheduledBackup_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": "0555f5f7b8314ceb77036fca74d901b046226ad2a3bb4ff778338dd66741e7f6",
+        "after": "477fa59786f47748cc0b479c38069505d2fcd11d2a0b78146e534e13790bbc1e"
+      },
+      {
+        "name": "_ownerExecuteJointScheduledCashGas734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": "632834f34cd7f1d49193f04676a36d2fb5da16a3183109637fdd281a27c204bf",
+        "after": "427fd64ff95f861d77ee7663e9f5f9092545b6f448d526b4238cc3704d1698ab"
+      },
+      {
+        "name": "_c2CodeSha734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "9632571b5489e736514f34c9d21af15f170a5422aac4c0deea33febc1e7f52bc"
+      },
+      {
+        "name": "_c2RetainedSource734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "acaa03727d6fa04e337005efa5f051a5de5742162062abf98dd3aed7deecba75"
+      },
+      {
+        "name": "_c2ExactDomesticScope734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "8833edb8f891950c225a7d6b1eadbbc8ce5f1f721db0931c16f4c526c42aec4c"
+      },
+      {
+        "name": "_c2ExactFinanceRecovery734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "88349ca639231bf431126b00693b0d894ca55c51d479a8e57fc497696931e250"
+      },
+      {
+        "name": "_confirmedInputGasPort_",
+        "overlay": "confirmed-c15-market-valuation734.gs.txt",
+        "before": "cab025c4ffe7e76b0c4c6d308e239b2b3afc4c644d118b6f9449e35c6e773a15",
+        "after": "028969f53bbabf08338b10034f45534b4a87da9a971366a93a8ff5b6303f5b48"
+      },
+      {
+        "name": "_c2CommitRoute734_",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "before": null,
+        "after": "4d9163ff59bb420c065b38aa78830cbc78a105e817393642a4b60eccb9fbeccd"
+      },
+      {
+        "name": "_confirmedC15GasPorts734_",
+        "overlay": "confirmed-c2-legacy-fence734.gs.txt",
+        "before": "6e867dbcac1f548a116d338f251f7beeb596e4b739624af38a325b1f0e59cf5a",
+        "after": "5169b0f9e74a75294b813d865c8ad7bad6f9a3b5db324725ef964c046ca1f79c"
+      },
+      {
+        "name": "_ownerCollectKmbMar734_",
+        "before": "04635c24c34a15e2eec8dca19ab35d53abdb2873cc0a68550cdd8cad65b9bc7b",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "after": "50cb349b28e69f68d7aae9dc0de9e814a34d91cc0c59ec1f91c338226faa12df"
+      },
+      {
+        "name": "_ownerCollectKmbDatedMar734_",
+        "before": "43c95d66f4a3e52d5d3e7b6a63aec0170ec5a9efa3a77effe67d8a661882e9f2",
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "after": "428de584a54e12a7c8b68d1ad64a59bf7114f34d3529a92cc79637073c806ae0"
+      },
+      {
+        "name": "_c2Succession734_",
+        "before": null,
+        "overlay": "confirmed-c2-owner734.gs.txt",
+        "after": "9377a7c7a4e5523b3bf74920f48afcbfaf2a20df89176451e53a3eb50b337459"
+      }
+    ],
+    "authorityScope": {
+      "recoveryRequiresNewExactReviewedGrant": true,
+      "domestic2027RequiresVerifiedActivePlanAndExactSourceGrant": true,
+      "unverifiedTwapExcluded": true,
+      "legacyTerminalAndDeferredEvidencePinned": true
+    },
+    "liveReadbackProof": {
+      "observedAtKst": "2026-12-30 23:40",
+      "preservedOwnerSha": "b35a120d64fcc5d57b64b7b158ecd5f7b79184f517188e219428c2e65e94092f",
+      "portBeforeSha": "cab025c4ffe7e76b0c4c6d308e239b2b3afc4c644d118b6f9449e35c6e773a15",
+      "replacementCount": 10,
+      "newDeclarations": 16,
+      "serverOriginalsChanged": false
+    },
+    "releaseV2": {
+      "priorCandidate": "17ca1723339dd42cca96ce266c45ce3ba2f95833",
+      "replacementCount": 12,
+      "newDeclarations": 16,
+      "additionalUnverifiedServerBaselines": [
+        "_ownerCollectKmbMar734_",
+        "_ownerCollectKmbDatedMar734_"
+      ],
+      "actualOwnerPreflightRequired": true,
+      "actualGrantIssued": false
+    },
+    "succession": {
+      "baseCandidate": "0bafd3b08b8c51d26e4d7e897482d8846935fc57",
+      "replacementCount": 12,
+      "newDeclarations": 17,
+      "live": false
+    },
+    "continuity": {
+      "baseCandidate": "e6c309017fb504cfbe5329a9742cf7e53f97ef5d",
+      "carryScope": "C2_PRESERVE_UNRESOLVED_734",
+      "requiresSeparateDomesticSourceGrant": true,
+      "live": false
+    }
+  }
+}

@@ -35,5 +35,9 @@ f=setup({omitManualGuard:true});writerCalls=0;f.ctx._rebuildDailySnapshotsLocked
 f=setup();f.props.set(f.ctx.TRADE_SNAPSHOT_REBUILD_PENDING_KEY,JSON.stringify({from:'2026-03-01'}));r=f.run('1');assert.equal(r.pendingCleared,false);assert.ok(f.props.has(f.ctx.TRADE_SNAPSHOT_REBUILD_PENDING_KEY));assert.deepEqual(JSON.parse(f.props.get(f.ctx.TRADE_SNAPSHOT_DEFERRED_DATES_KEY)).dates,['2026-02-24']);
 f=setup();f.props.set(f.ctx.TRADE_SNAPSHOT_DEFERRED_DATES_KEY,JSON.stringify({dates:['2026-03-01'],cursor:''}));r=f.run('1');assert.equal(r.message,'BACKLOG_FUTURE_DEFERRED');assert.ok(f.props.has(f.ctx.TRADE_SNAPSHOT_REBUILD_PENDING_KEY));
 f=setup();const fetchImpl=async(_u,o)=>({ok:true,json:async()=>f.ctx.doPost({postData:{contents:String(o.body)}})});r=await runBacklog({url:'https://script.google.com/macros/s/TEST/exec',token:'TEST',apply:true,fetchImpl});assert.equal(r.pendingCleared,true);assert.equal(r.deferredAfter,1);assert.equal(r.originalDataWritten,false);assert.ok(!JSON.stringify(r).includes('000001'));assert.equal(f.stats().financialWrites,0);
-const wf=fs.readFileSync('.github/workflows/issue-507-backlog-reconcile.yml','utf8');for(const text of ["github.ref == 'refs/heads/main'",'environment: portfolio-production-gas','APPROVED_PARENT: 9eecf0cec5fc165f14b21d35a9e6410e155af0eb','git cat-file -e',"github.event.workflow_run.event == 'workflow_run'"])assert.ok(wf.includes(text));
+const workflow=fs.readFileSync('.github/workflows/issue-507-backlog-reconcile.yml','utf8');assert.ok(workflow.includes('environment: portfolio-production-gas'));
+assert.ok(workflow.includes("github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'"));
+assert.ok(workflow.includes('default: false'));
+assert.ok(workflow.includes("github.event_name == 'workflow_dispatch' && inputs.apply && '1' || '0'"));
+assert.doesNotMatch(workflow,/github\.event\.workflow_run|APPROVED_PARENT|REVIEWED_PARENT_SHA|steps\.first|^  (push|schedule|workflow_run):/m);
 await selfTest();console.log('✅ #507 실제 backlog 전수 진단·큐 원자 순서·원천변화 보존·MANUAL 보호·실제 POST 통합');

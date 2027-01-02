@@ -1,0 +1,122 @@
+// Private candidate only. The existing observer supplies an already rendered
+// observation. No trigger, public endpoint, provider fetch or financial writer.
+// Never register a mailbox here. The approved host owns the admission fence.
+function _transferKbObservedDisclosure734_(request,prior,io){
+ const result=outcome=>({outcome,publicationAuthorized:false,rawWritten:false});
+ const id=request?.mailboxId,date=request?.to,slot=request?.slot;
+ if(!['16:30','19:30'].includes(slot)||request.code!=='F00002'||request.from!==date||
+    !/^[A-Za-z0-9_-]{15,180}$/.test(id||'')||!/^\d{4}-\d{2}-\d{2}$/.test(date||'')||
+    typeof io?.current!=='function'||typeof io?.observation!=='function')return result('UNBOUND');
+ const current=()=>io.mailboxId()===id&&io.current(request,prior)===true;
+ let writing=false;
+ try{
+  if(!current())return result('FENCE_CHANGED');
+  const snapshot=()=>{
+   let metadata,bytes;
+   const found=_readKofiaHanwhaDisclosureInbox734_(id,date,{
+    metadata:file=>{const next=io.metadata(file);
+     if(metadata&&metadata.etag!==next.etag)throw Error('KOFIA_INBOX_DRIFT');
+     metadata=next;return next;},
+    media:file=>(bytes=io.media(file)),encodeText:io.encodeText,decodeRaw:io.decodeRaw,hashBytes:io.hashBytes
+   },'F00002');
+   if(metadata.isAppAuthorized!==true||!current())throw Error('KOFIA_INBOX_FILE');
+   const text=io.decodeRaw(bytes);
+   if(io.hashBytes(io.encodeText(text))!==metadata.sha256Checksum)throw Error('KOFIA_INBOX_DIGEST');
+   return {metadata,found,box:JSON.parse(text)};
+  };
+  const before=snapshot(),parse=text=>_parseKofiaHanwhaDisclosure734_(request,prior,io,text,io.now());
+  // A second observation reads back an existing receipt without re-fetching.
+  if(before.found){
+   parse(before.found.text);
+   return result(request.expectedSha&&request.expectedSha!==before.found.sha?'INBOX_CONFLICT':'ALREADY_VERIFIED');
+  }
+  if(before.box.receipts.length>=14)return result('INBOX_FULL');
+  const observation=io.observation(request);
+  if(!observation)return result('OBSERVATION_UNAVAILABLE');
+  if([401,403].includes(observation.status))return result('ACCESS_DENIED');
+  if(observation.status===429||observation.status>=500)return result('TRANSIENT');
+  if(observation.kind!=='RENDERED_OFFICIAL_TABLE_ROWS'||observation.slot!==slot||
+     observation.targetDate!==date||observation.code!=='F00002'||observation.status!=null)
+   return result('EVIDENCE_INVALID');
+  // Transfer the entire captured V1 receipt verbatim, including whitespace.
+  // Never turn an HTTP response or a standalone price into a rendered table.
+  const text=observation.text;
+  if(typeof text!=='string'||!text.length||text.length>20000)return result('EVIDENCE_INVALID');
+  const sha=io.hash(text);
+  if(sha!==observation.receiptSha||io.hashBytes(io.encodeText(text))!==sha||
+     (request.expectedSha&&request.expectedSha!==sha))return result('EVIDENCE_INVALID');
+  try{parse(text);}catch(e){
+   if(e.message==='KOFIA_NAV_TARGET'&&observation.completeRange===true)return result('UNPUBLISHED');
+   return result('EVIDENCE_INVALID');
+  }
+  const meta=before.metadata;
+  if(!/^"[^"\r\n]+"$/.test(meta.etag||'')||io.conditionalUpdateVerified!==true)return result('CAS_UNAVAILABLE');
+  const next={...before.box,receipts:[...before.box.receipts,{date,text,sha}]};
+  const bytes=io.encodeText(JSON.stringify(next)),digest=io.hashBytes(bytes);
+  if(bytes.length>300000)return result('INBOX_FULL');
+  return io.lock(()=>{
+   if(!current())return result('FENCE_CHANGED');
+   const live=io.metadata(id);
+   if(live.id!==id||live.version!==meta.version||live.etag!==meta.etag||
+      live.sha256Checksum!==meta.sha256Checksum||live.isAppAuthorized!==true||
+      live.ownedByMe!==true||live.shared!==false||live.trashed!==false||live.name!==meta.name||
+      live.mimeType!==meta.mimeType||!live.spaces?.includes('drive'))return result('INBOX_CONFLICT');
+   if(!current())return result('FENCE_CHANGED');
+   writing=true;
+   const status=io.replaceIfMatch(id,meta.etag,bytes);
+   if([401,403].includes(status))return result('ACCESS_DENIED');
+   if([409,412].includes(status))return result('INBOX_CONFLICT');
+   if(status!==200)return result('WRITE_UNCERTAIN');
+   const after=snapshot();
+   if(after.metadata.version===meta.version||after.metadata.sha256Checksum!==digest||
+      after.found?.sha!==sha||after.found.text!==text||!current())return result('WRITE_UNCERTAIN');
+   return result('INBOX_VERIFIED');
+  });
+ }catch(e){
+  if(writing)return result('WRITE_UNCERTAIN');
+  if(/^KOFIA_INBOX_ACCESS_(401|403)$/.test(e.message))return result('ACCESS_DENIED');
+  if(/^KOFIA_INBOX_ACCESS_(429|5\d\d)$/.test(e.message))return result('TRANSIENT');
+  return result(/^KOFIA_(INBOX|NAV)_/.test(e.message)?'INBOX_CONFLICT':'TRANSIENT');
+ }
+}
+
+// Uses only a pre-registered drive.file object. No listing, create or fallback.
+// A real strong ETag and proven conditional-write support are prerequisites.
+function _kbDisclosureTransferDrive734_(env,cfg){
+ const base='https://www.googleapis.com',key='confirmed_install_'+cfg.epoch+'_kofia_aq018_receipt_mailbox_id';
+ const call=(id,path,opts={})=>{
+  if(!/^[A-Za-z0-9_-]{15,180}$/.test(id)||id!==env.get(key)||env.projectId()!==cfg.projectId)
+   throw Error('KOFIA_INBOX_FILE');
+  const response=UrlFetchApp.fetch(base+path,{...opts,followRedirects:false,muteHttpExceptions:true,
+   headers:{...opts.headers,Authorization:'Bearer '+ScriptApp.getOAuthToken()}});
+  if(!opts.method&&response.getResponseCode()!==200)throw Error('KOFIA_INBOX_ACCESS_'+response.getResponseCode());
+  return response;
+ };
+ const fields='id,name,mimeType,ownedByMe,shared,trashed,spaces,version,size,sha256Checksum,isAppAuthorized';
+ return {mailboxId:()=>env.get(key),now:env.now,hash:env.hash,lock:fn=>env.withUserLock(fn),
+  encodeText:t=>Utilities.newBlob(t).getBytes(),decodeRaw:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),
+  hashBytes:b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join(''),
+  metadata(id){
+   const r=call(id,'/drive/v3/files/'+id+'?fields='+encodeURIComponent(fields)),h=r.getHeaders();
+   return {...JSON.parse(r.getContentText('UTF-8')),etag:h[Object.keys(h).find(k=>k.toLowerCase()==='etag')]};
+  },
+  media:id=>call(id,'/drive/v3/files/'+id+'?alt=media').getContent(),
+  replaceIfMatch:(id,tag,payload)=>call(id,'/upload/drive/v3/files/'+id+'?uploadType=media',
+   {method:'patch',contentType:'application/json',payload,headers:{'If-Match':tag}}).getResponseCode()};
+}
+
+// Integration seam for a separately approved observer, never a clock handler.
+// The host must authenticate the observation, job, committed head and slot
+// even on duplicate readback. Do not accept host capabilities from a client.
+function _deliverKbObservationGas734_(env,cfg,host){
+ const held=()=>({outcome:'UNBOUND',publicationAuthorized:false,rawWritten:false});
+ if(!host||typeof host.readApprovedObservation!=='function'||typeof host.current!=='function'||
+    typeof host.readCapturedReceipt!=='function'||typeof host.hasVerifiedConditionalUpdate!=='function'||
+    env.projectId()!==cfg.projectId)return held();
+ const context=host.readApprovedObservation();
+ if(!context||!context.request||!context.prior)return held();
+ const io=_kbDisclosureTransferDrive734_(env,cfg);
+ return _transferKbObservedDisclosure734_(context.request,context.prior,{...io,
+  current:()=>host.current(context)===true,observation:()=>host.readCapturedReceipt(context),
+  conditionalUpdateVerified:host.hasVerifiedConditionalUpdate(context)===true});
+}

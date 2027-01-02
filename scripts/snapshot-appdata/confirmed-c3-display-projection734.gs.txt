@@ -1,0 +1,272 @@
+// C3 candidate. Independent, private materialized read model.
+// This module has no provider, RAW, financial Writer, trigger, or GAS installation entry.
+// Publication ports must authenticate independently verified producer receipts.
+function _makeC3DisplayProjection734_(io,cfg){
+ const fail=k=>{throw Error('C3_DISPLAY_'+k);},check=(ok,k)=>{if(!ok)fail(k);};
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const date=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const clone=x=>JSON.parse(c(x)),same=(a,b)=>c(a)===c(b);
+ const lanes=['financial','observation','dividend'];
+ check(cfg&&typeof cfg.epoch==='string'&&cfg.epoch.length>=1&&['hash','readHead','readObject','currentObservationBasis'].every(k=>typeof io[k]==='function'),'CONFIG');
+ const keyset=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).every(k=>keys.includes(k));
+ // Only read-model fields. Reject unexpected nested fields, not JSON substring filters.
+ const safe=(v,depth=0)=>{
+  check(depth<=12,'DEPTH');
+  if(v===null||typeof v==='boolean'||typeof v==='string')return;
+  if(typeof v==='number'){check(Number.isFinite(v),'NUMBER');return;}
+  if(Array.isArray(v)){check(v.length<=100000,'BOUND');for(const x of v)safe(x,depth+1);return;}
+  check(v&&typeof v==='object','VALUE');
+  for(const [k,x] of Object.entries(v)){
+   check(!/^(?:raw(?:ref|sha|bytes|data)?|base64|credentials?|accessToken|refreshToken|password|secret|authorization|controlRef|approvalRef|fileId|sourceId|token|memo|transactionId|tradeId)$/i.test(k),'PRIVATE_FIELD');
+   safe(x,depth+1);
+  }
+ };
+ function financial(v){
+  check(keyset(v,['schema','scope','date','generation','latest','history','accountRows','positions','trades','dividends','dividendReadStatus'])&&
+   v.schema===1&&v.scope==='CONFIRMED_STORED_DISPLAY_ONLY'&&date(v.date)&&Number.isSafeInteger(v.generation)&&v.generation>0&&v.latest?.date===v.date&&
+   [v.history,v.accountRows,v.positions,v.trades,v.dividends].every(Array.isArray),'FINANCIAL_VIEW');
+  // Match the actual browser's accounting acceptance before the pointer is
+  // published. A syntactically valid copy is not proof of a usable view.
+  const sums=new Map(),accounts=new Set(),codes=new Set(),days=new Set();
+  const finite=x=>typeof x==='number'&&Number.isFinite(x),close=(a,b)=>finite(a)&&finite(b)&&Math.abs(a-b)<0.011;
+  for(const row of v.accountRows){
+   const key=c([row?.account,row?.code]);
+   check(row&&typeof row.account==='string'&&row.account&&typeof row.code==='string'&&row.code&&typeof row.name==='string'&&row.name&&
+    [row.qty,row.cost,row.price,row.value,row.pnl].every(finite)&&row.qty>0&&row.cost>=0&&row.value>=0&&close(row.value-row.cost,row.pnl)&&!accounts.has(key),'ACCOUNT_TOTALS');
+   accounts.add(key);const sum=sums.get(row.code)||[0,0,0,0];
+   [row.qty,row.cost,row.value,row.pnl].forEach((x,i)=>sum[i]+=x);sums.set(row.code,sum);
+  }
+  for(const row of v.positions){
+   check(Array.isArray(row)&&row.length===11&&row[0]===v.date&&!codes.has(row[1])&&sums.has(row[1]),'POSITION');
+   const a=sums.get(row[1]);check([row[3],row[5],row[7],row[8]].every((x,i)=>close(a[i],x)),'POSITION_TOTALS');codes.add(row[1]);
+  }
+  check(codes.size===sums.size&&codes.size===v.latest.count,'COUNT');
+  for(const row of v.history){
+   check(row&&date(row.date)&&row.date<=v.date&&!days.has(row.date)&&[row.cost,row.value,row.pnl].every(finite)&&close(row.value-row.cost,row.pnl)&&Number.isSafeInteger(row.count)&&row.count>=0,'HISTORY');
+   days.add(row.date);
+  }
+  const last=v.history.find(x=>x.date===v.date);
+  check(last&&['cost','value','pnl','count'].every(k=>last[k]===v.latest[k])&&
+   ['cost','value','pnl'].every(k=>close(v.accountRows.reduce((n,r)=>n+r[k],0),v.latest[k])),'SUMMARY_TOTALS');
+  safe(v);
+  // Dividends are maintained as their own lane; do not duplicate in base.
+  const {dividends,dividendReadStatus,...base}=v;
+  return clone(base);
+ }
+ function observation(v){
+  check(v&&keyset(v,['date','basisSha','baseGeneration','validUntil','overlay'])&&date(v.date)&&hex(v.basisSha)&&
+   Number.isSafeInteger(v.baseGeneration)&&v.baseGeneration>0&&Number.isSafeInteger(v.validUntil)&&v.validUntil>0,'OBSERVATION');
+  const o=v.overlay;
+  if(o!==null){
+   check(keyset(o,['scope','date','count','prices','financialWrites','sourceStatus','provisional'])&&o.scope==='VERIFIED_DOMESTIC_CLOSE_ONLY734'&&o.date===v.date&&
+    o.financialWrites===0&&Array.isArray(o.prices)&&o.prices.length===o.count&&o.count>0&&
+    new Set(o.prices.map(x=>x.code)).size===o.count&&o.prices.every(x=>keyset(x,['code','price','currency'])&&typeof x.code==='string'&&x.code&&Number.isFinite(x.price)&&x.price>0&&x.currency==='KRW'),'OVERLAY');
+   if(o.provisional!==undefined)check(o.provisional.confirmed===false&&o.provisional.financialWrites===0&&o.provisional.date===v.date,'PROVISIONAL');
+   if(o.sourceStatus!==undefined)check(o.sourceStatus.financialWrites===0&&o.sourceStatus.date===v.date,'OBSERVATION_STATUS');
+  }
+  safe(v);return clone(v);
+ }
+ function dividend(v){
+  check(keyset(v,['rows','status'])&&Array.isArray(v.rows)&&['VERIFIED','STALE','UNAVAILABLE'].includes(v.status),'DIVIDEND');
+  safe(v);return clone(v);
+ }
+ const sanitize=(kind,v)=>kind==='financial'?financial(v):kind==='observation'?observation(v):dividend(v);
+ function head(){
+  const r=io.readHead();
+  if(r===null)return {epoch:cfg.epoch,revision:0,financial:null,observation:null,dividend:null};
+  check(r&&r.epoch===cfg.epoch&&Number.isSafeInteger(r.revision)&&r.revision>0&&hex(r.sha),'HEAD');
+  const {sha,...body}=r;check(keyset(body,['epoch','revision',...lanes])&&h(body)===sha&&lanes.every(k=>body[k]===null||
+   keyset(body[k],['ref','producerSha','version','date','contentSha'])&&hex(body[k].ref)&&hex(body[k].producerSha)&&
+   hex(body[k].contentSha)&&Number.isSafeInteger(body[k].version)&&body[k].version>0&&date(body[k].date)),'HEAD_DIGEST');
+  return r;
+ }
+ function content(kind,entry){
+  const o=io.readObject(entry.ref);
+  check(o&&h(o)===entry.ref&&o.epoch===cfg.epoch&&o.kind===kind&&o.producerSha===entry.producerSha&&o.version===entry.version&&
+   o.date===entry.date&&h(o.value)===entry.contentSha,'READBACK');
+  // Validate again on the read-only publisher boundary. Financial data here
+  // is the sanitized projection; no RAW or authority access is needed.
+  if(kind==='financial')financial({...o.value,dividends:[]});
+  else sanitize(kind,o.value);
+  return o.value;
+ }
+ function publish(kind,receipt){
+  check(lanes.includes(kind)&&['putObject','compareAndSetHead','verifyProducer'].every(k=>typeof io[k]==='function'),'LANE');
+  const before=head();
+  // This adapter is owner-internal. Never use an HTTP request or mutable
+  // caller assertion as a producer proof. It verifies actual stored receipt.
+  const v=io.verifyProducer(kind,receipt);
+  check(v&&hex(v.producerSha)&&Number.isSafeInteger(v.version)&&v.version>0&&date(v.date),'PRODUCER');
+  const value=sanitize(kind,v.value);
+  if(kind==='financial')check(value.generation===v.version&&value.date===v.date,'PRODUCER_BINDING');
+  if(kind==='observation')check(value.date===v.date,'PRODUCER_BINDING');
+  const prev=before[kind],contentSha=h(value);
+  if(prev){
+   check(v.version>=prev.version,'REGRESSION');
+   if(v.version===prev.version){
+    check(prev.producerSha===v.producerSha&&prev.contentSha===contentSha&&prev.date===v.date,'VERSION_COLLISION');
+    check(same(content(kind,prev),value),'READBACK');return {outcome:'UNCHANGED',financialWrites:0};
+   }
+  }
+  const record={epoch:cfg.epoch,kind,producerSha:v.producerSha,version:v.version,date:v.date,value};
+  const ref=h(record);
+  // Idempotent, content addressed store. A lost create response may leave an
+  // unreferenced object, not a financial effect. Adopt exact bytes only.
+  try{io.putObject(ref,record);}catch(_){}
+  check(same(io.readObject(ref),record),'OBJECT_UNCERTAIN');
+  const {sha:oldSha,...body}=before;
+  const next={...body,revision:before.revision+1,[kind]:{ref,producerSha:v.producerSha,version:v.version,date:v.date,contentSha}};
+  const sealed={...next,sha:h(next)};
+  // The dedicated private projection port must compare exact old head and
+  // revalidate the *current* producer receipt under its lock / CAS. This
+  // never writes a financial head or a RAW object. No blind retry.
+  try{io.compareAndSetHead(before.revision?before:null,sealed,kind,receipt,{producerSha:v.producerSha,version:v.version,date:v.date,contentSha});}catch(_){}
+  const observed=head();
+  check(same(observed,sealed),'CAS_UNCERTAIN');
+  check(same(content(kind,observed[kind]),value),'READBACK');
+  return {outcome:'PUBLISHED_READBACK',kind,revision:observed.revision,financialWrites:0};
+ }
+ function read(){
+  const before=head();check(before.financial,'NO_CONFIRMED_VIEW');
+  const base=content('financial',before.financial),d=before.dividend?content('dividend',before.dividend):null;
+  const view={...clone(base),dividends:d?clone(d.rows):[],...(d?{dividendReadStatus:d.status}:{})};
+  // A provisional observation never becomes confirmed. If current basis is
+  // unknown, different or expired, omit it; keep the last confirmed display.
+  if(before.observation){
+   const o=content('observation',before.observation),basis=io.currentObservationBasis();
+   if(basis&&hex(basis.basisSha)&&basis.basisSha===o.basisSha&&basis.baseGeneration===o.baseGeneration&&Number.isSafeInteger(basis.now)&&basis.now<o.validUntil&&
+      o.baseGeneration===base.generation&&o.date>base.date&&o.overlay!==null){
+    const current=io.currentObservationBasis();
+    if(current&&current.basisSha===basis.basisSha&&current.baseGeneration===basis.baseGeneration&&
+       Number.isSafeInteger(current.now)&&current.now<o.validUntil)view.closeOverlay=clone(o.overlay);
+   }
+  }
+  check(same(head(),before),'READ_DRIFT');
+  return {view,revision:before.revision,headSha:before.sha,financialWrites:0};
+ }
+ // Existing private Display sheet envelope; the authenticated standalone API
+ // already validates the exact header/payload SHA and reads no financial RAW.
+ function legacyChunks(){
+  const result=read();
+  // The legacy standalone reader can verify the frozen copy's digest but
+  // cannot see the current producer's compact invalidation marker. Never
+  // put expiring provisional values into that durable sheet. The current
+  // authorized read model may show them, but this compatibility endpoint
+  // is confirmed-only until an independently verified live read boundary
+  // is available. Existing confirmed date/history/dividend stays intact.
+  const {closeOverlay:discarded,...confirmed}=result.view;
+  const body=JSON.stringify(confirmed),sha=io.hash(body),chunks=[];
+  check(hex(sha),'HASH');
+  for(let i=0;i<body.length;i+=18000)chunks.push('v1:'+body.slice(i,i+18000));
+  check(chunks.length>0&&chunks.length<=120,'RANGE');
+  return {header:['PORTFOLIO734_DISPLAY_ONLY',result.view.generation,sha,chunks.length,result.view.date],chunks,revision:result.revision,headSha:result.headSha};
+ }
+ return Object.freeze({publish,read,legacyChunks});
+}
+
+// Candidate private GAS storage adapter; no registration/HTTP/export of
+// producer or storage methods. The caller supplies the existing owner lock
+// and verified receipt functions from its approved runtime. It must not
+// obtain either function from request data.
+function _makeC3PrivateProjectionStore734_(env,cfg,props,lock,verifyProducer,verifyProducerCommit,readBasis){
+ const c=_confirmedInputCanonical_,check=(ok,k)=>{if(!ok)throw Error('C3_DISPLAY_STORE_'+k);},hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ check(env&&cfg&&env.projectId()===cfg.projectId&&typeof cfg.epoch==='string'&&/^[A-Za-z0-9_\-]{12,80}$/.test(cfg.epoch)&&
+  ['hash','find','create','readAppData','withUserLock'].every(k=>typeof env[k]==='function')&&typeof lock==='function'&&
+  typeof verifyProducer==='function'&&typeof verifyProducerCommit==='function'&&typeof readBasis==='function'&&
+  ['getProperty','setProperty'].every(k=>typeof props[k]==='function'),'CONFIG');
+ const headKey='confirmed_install_'+cfg.epoch+'_c3_read_model_head_v1';
+ const name=ref=>{check(hex(ref),'REF');return 'portfolio-owner-'+cfg.epoch+'-c3-display-projection-'+ref+'.json';};
+ const readHead=()=>JSON.parse(props.getProperty(headKey)||'null');
+ function lookup(ref){
+  const filename=name(ref),hits=env.find(filename);
+  check(Array.isArray(hits)&&hits.length<=1,'AMBIGUOUS');
+  if(!hits.length)return null;
+  const x=hits[0];check(x&&typeof x.id==='string'&&/^[A-Za-z0-9_\-]{15,180}$/.test(x.id),'ID');
+  const f=env.readAppData({id:x.id,name:filename,sha:ref});
+  check(f&&f.name===filename&&typeof f.text==='string'&&env.hash(f.text)===ref,'HASH');
+  const object=JSON.parse(f.text);
+  check(object.epoch===cfg.epoch&&['financial','observation','dividend'].includes(object.kind)&&c(object)===f.text,'SCOPE');
+  return object;
+ }
+ function putObject(ref,record){
+  const text=c(record);check(env.hash(text)===ref&&record.epoch===cfg.epoch,'OBJECT');
+  const first=lookup(ref);if(first){check(c(first)===text,'COLLISION');return;}
+  try{env.create(name(ref),text);}catch(_){}
+  check(c(lookup(ref))===text,'CREATE_UNCERTAIN');
+ }
+ function compareAndSetHead(before,next,kind,receipt,proof){
+  const {sha,...body}=next;
+  check(hex(sha)&&env.hash(c(body))===sha&&next.epoch===cfg.epoch&&next.revision===(before?.revision||0)+1&&
+   ['financial','observation','dividend'].includes(kind)&&next[kind]?.producerSha===proof.producerSha&&
+   next[kind].version===proof.version&&next[kind].contentSha===proof.contentSha,'HEAD');
+  // Only the projection lane pointer changes. verifyProducerCommit is a
+  // lock-local proof check against the actual current producer generation,
+  // never a callback into the provider, calculator or nested financial lock.
+  return env.withUserLock(()=>lock(()=>{
+   if(c(readHead())!==c(before)||verifyProducerCommit(kind,receipt,proof)!==true)return false;
+   try{props.setProperty(headKey,c(next));}catch(_){}
+   check(c(readHead())===c(next),'CAS_UNCERTAIN');return true;
+  }));
+ }
+ return Object.freeze({hash:env.hash,readHead,readObject:lookup,putObject,compareAndSetHead,verifyProducer,currentObservationBasis:readBasis});
+}
+
+// Existing private read-only endpoint uses a v1 materialized sheet. Publishing
+// that projection is independent of RAW and finance. This is the only writer
+// in this module, and it writes the display copy exclusively, never original
+// financial source/snapshot. The owner-supplied sheet port must use the
+// existing display-only ID/private ACL and atomic batch update.
+function _publishC3DisplayCopy734_(model,io){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),check=(ok,k)=>{if(!ok)throw Error('C3_COPY_'+k);};
+ check(model&&typeof model.legacyChunks==='function'&&['hash','readHeader','readChunks','withPrivateCopyFence','writeAtomic','stillCurrent'].every(k=>typeof io[k]==='function'),'PORT');
+ const next=model.legacyChunks();
+ const expected=io.readHeader();
+ check(Array.isArray(expected)&&expected[0]==='PORTFOLIO734_DISPLAY_ONLY'&&Number.isSafeInteger(Number(expected[1]))&&Number(expected[1])<=next.header[1],'TARGET');
+ const verify=()=>{
+  const h=io.readHeader(),chunks=io.readChunks(next.chunks.length);
+  return same(h,next.header)&&same(chunks,next.chunks)&&io.hash(chunks.map(s=>s.slice(3)).join(''))===next.header[2]&&same(io.readHeader(),h);
+ };
+ return io.withPrivateCopyFence(()=>{
+  check(io.stillCurrent(next.headSha,next.revision)===true&&same(io.readHeader(),expected),'DRIFT');
+  if(same(expected,next.header)&&verify())return {outcome:io.stillCurrent(next.headSha,next.revision)===true?'UNCHANGED':'NEWER_PROJECTION_PENDING',generation:next.header[1],date:next.header[4],financialWrites:0};
+  // A failed response is not a reason to write again. First exact readback.
+  try{io.writeAtomic(next.header,next.chunks);}catch(_){}
+  check(verify(),'READBACK_UNCERTAIN');
+  if(io.stillCurrent(next.headSha,next.revision)!==true)return {outcome:'NEWER_PROJECTION_PENDING',generation:next.header[1],date:next.header[4],financialWrites:0};
+  return {outcome:'PUBLISHED_READBACK',generation:next.header[1],date:next.header[4],financialWrites:0};
+ });
+}
+
+// Real existing owner GAS sheet boundary, candidate only. Reads the existing
+// configured private display ID, not a caller supplied path. Requires an
+// independently approved display-only lease supplied by the owner runtime.
+function _makeC3ExistingDisplayCopyPort734_(props,store,env,withDisplayLease){
+ const check=(ok,k)=>{if(!ok)throw Error('C3_COPY_PORT_'+k);};
+ const fileId=props.getProperty('issue734_display_copy_id_v1');
+ check(/^[A-Za-z0-9_\-]{20,180}$/.test(fileId||'')&&typeof withDisplayLease==='function','CONFIG');
+ const read=range=>Sheets.Spreadsheets.Values.get(fileId,range,{valueRenderOption:'UNFORMATTED_VALUE'}).values||[];
+ const readHeader=()=>read('Display!A1:E1')[0]||[];
+ const readChunks=n=>read('Display!A2:A'+(n+1)).map(r=>r[0]);
+ let inside=false;
+ function withPrivateCopyFence(fn){
+  return withDisplayLease(()=>{
+   check(!inside&&props.getProperty('issue734_display_copy_id_v1')===fileId,'FENCE');
+   const m=Drive.Files.get(fileId,{fields:'id,mimeType,trashed,ownedByMe,permissions(type,role)'});
+   check(m.id===fileId&&m.mimeType==='application/vnd.google-apps.spreadsheet'&&m.trashed!==true&&m.ownedByMe===true&&
+    Array.isArray(m.permissions)&&m.permissions.length===1&&m.permissions[0].type==='user'&&m.permissions[0].role==='owner','ACL');
+   const sheets=Sheets.Spreadsheets.get(fileId,{fields:'sheets(properties(sheetId,title,gridProperties))'}).sheets;
+   check(sheets?.length===1&&sheets[0].properties.title==='Display','TAB');
+   inside=true;try{return fn();}finally{inside=false;}
+  });
+ }
+ function writeAtomic(header,chunks){
+  check(inside&&props.getProperty('issue734_display_copy_id_v1')===fileId&&header[0]==='PORTFOLIO734_DISPLAY_ONLY'&&
+   header[3]===chunks.length&&chunks.length>0&&chunks.length<=120,'FENCE');
+  const meta=Sheets.Spreadsheets.get(fileId,{fields:'sheets(properties(sheetId,title))'}).sheets;
+  check(meta?.length===1&&meta[0].properties.title==='Display','TAB');
+  const vals=[header.map(v=>({userEnteredValue:typeof v==='number'?{numberValue:v}:{stringValue:v}}))].concat(chunks.map(x=>[{userEnteredValue:{stringValue:x}}]));
+  Sheets.Spreadsheets.batchUpdate({requests:[{updateCells:{range:{sheetId:meta[0].properties.sheetId,startRowIndex:0,endRowIndex:121,startColumnIndex:0,endColumnIndex:5},rows:vals.map(values=>({values})),fields:'userEnteredValue'}}]},fileId);
+ }
+ return Object.freeze({hash:env.hash,readHeader,readChunks,withPrivateCopyFence,writeAtomic,
+  stillCurrent:(sha,rev)=>{const h=store.readHead();return h?.sha===sha&&h.revision===rev;}});
+}

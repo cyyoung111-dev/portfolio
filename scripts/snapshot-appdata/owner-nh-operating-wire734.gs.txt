@@ -1,0 +1,86 @@
+// Owner project only. Install disabled, separately from the private shared
+// library. No endpoint, credential export, calendar change or finance writes.
+function _ownerNhConnection734_(raw,proof,library){
+ let c=null;try{c=JSON.parse(raw);}catch(_){}
+ if(!c||c.enabled!==true||c.reviewed!==true||!/^[a-f0-9]{64}$/.test(c.consumerSha||'')||
+    typeof proof!=='string'||proof.length<32||proof.length>256||!library||
+    typeof library.nhBeginRegular734!=='function'||typeof library.nhDailyClose734!=='function'||
+    typeof library.nhFinishRegular734!=='function'||typeof library.nhSyncDisplayMaster734!=='function')return null;
+ return {proof,consumerSha:c.consumerSha,reviewed:true,...(/^[a-f0-9]{64}$/.test(c.receipt||'')?{receipt:c.receipt}:{})};
+}
+function _ownerNhBoundClose734_(request,io,calendar,raw,proof,library,collect){
+ const held=()=>({outcome:'NH_SESSION_HELD',reason:'NH_SHARED_OWNER_HELD',confirmed:false,sourceEvidenceVerified:false});
+ const binding=_ownerNhConnection734_(raw,proof,library);
+ if(!binding||typeof _withNhLibraryRegular734_!=='function'||typeof collect!=='function')return held();
+ const result=_withNhLibraryRegular734_(library,{...binding,nhUnadjustedReviewed:calendar.nhUnadjustedReviewed===true},
+  transport=>collect(request,{...io,post:transport.post}));
+ return result?.outcome?result:held();
+}
+// Match the complete, verified snapshot population to the authoritative
+// six-column code master. An explicit US market and exact ticker are
+// required; no inferred venue, currency, or alternative identity.
+function _ownerNhDisplayMaster734_(view,prior,hash){
+ if(view?.scope!=='CONFIRMED_STORED_DISPLAY_ONLY'||!Number.isSafeInteger(view.generation)||view.generation<1||
+    !Array.isArray(view.accountRows)||!view.accountRows.length||typeof hash!=='function')return null;
+ const rows=prior?.inputs?.referenceData?.data?.codeRows,requested=[...new Set(view.accountRows.map(r=>r.code))];
+ if(!Array.isArray(rows)||requested.length>500)return null;
+ const items=[];
+ for(const code of requested){
+  const matches=rows.filter(r=>Array.isArray(r)&&r[0]===code);
+  if(matches.length!==1||!(/^[A-Z0-9][A-Z0-9.\-]{0,11}$/.test(code||'')))return null;
+  const r=matches[0],currency=r[4],market=r[5],type=r[2];
+  // Fund-code TDF and conventional fund classes share the NAV-only lane.
+  // TDF is allowed only with the verified domestic fund-market marker.
+  if(/^F\d{5}$/.test(code)){
+   if(!['','KRW'].includes(currency)||!['펀드','TDF'].includes(type)||(type==='TDF'&&market!=='OTHER'))return null;
+   items.push({code,fund:true,currency:'KRW'});continue;
+  }
+  if(['','KRW'].includes(currency)&&['KR','KRX','KOSPI','KOSDAQ','ETF'].includes(market)&&
+     /^[A-Z0-9]{6}$/.test(code)&&['주식','ETF'].includes(type)){
+   items.push({code,market:'KRX',currency:'KRW',type});continue;
+  }
+  if(currency==='USD'&&['NYSE','NASDAQ','AMEX','ARCA','US'].includes(market)&&/^[A-Z][A-Z0-9.\-]{0,11}$/.test(code)&&['주식','ETF'].includes(type)){
+   items.push({code,market,currency:'USD',type:'주식',nhIdentity:code});continue;
+  }
+  return null;
+ }
+ items.sort((a,b)=>a.code.localeCompare(b.code));
+ return {verified:true,generation:view.generation,items,masterSha:hash(JSON.stringify(items))};
+}
+function _ownerSyncNhDisplayMasterGas734_(p,pre,view){
+ const held=()=>({status:'held',reason:'NH_DISPLAY_MASTER_HELD'});
+ const env=_ownerControlRecordGasEnv1680_(),raw=env.get('NH_LIBRARY_OWNER_BINDING734');
+ if(raw==null||raw==='')return null;
+ const library=typeof NhShared734==='undefined'?null:NhShared734,binding=_ownerNhConnection734_(raw,env.get('NH_LIBRARY_OWNER_PROOF734'),library);
+ if(!binding||pre?.pending!==false||view?.generation!==pre.snapshotGeneration)return held();
+ try{
+  const cfg=p.cfg,a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+  const same=(x,y)=>_confirmedInputCanonical_(x)===_confirmedInputCanonical_(y);
+  if(!same(a.inspect(),pre))return held();
+  const prior=a.io.lock(()=>a.io.readCommittedInputs()),manifest=_confirmedInputManifest_(prior,env.hash);
+  if(!same(manifest.source,pre.source)||!same(a.inspect(),pre))return held();
+  const master=_ownerNhDisplayMaster734_(view,prior,env.hash);
+  if(!master)return held();
+  const receipt=library.nhSyncDisplayMaster734({...binding,...master,projectionSha:env.hash(JSON.stringify(view)),
+   sourceManifestSha:env.hash(_confirmedInputCanonical_(manifest.source))});
+  if(!same(a.inspect(),pre)||receipt?.status!=='ok'||receipt.generation!==view.generation||receipt.count!==master.items.length)return held();
+  return {status:'ok',generation:receipt.generation,count:receipt.count,unchanged:receipt.unchanged===true};
+ }catch(_){return held();}
+}
+
+// Exact private owner-side wrapper (library private helpers are not imported).
+function _withNhLibraryRegular734_(lib,auth,fn){
+ if(!lib||typeof fn!=='function'||!auth||auth.reviewed!==true||typeof lib.nhBeginRegular734!=='function'||typeof lib.nhDailyClose734!=='function'||typeof lib.nhFinishRegular734!=='function')return {status:'held',reason:'NH_REGULAR_LIBRARY_UNBOUND'};
+ const owner={proof:auth.proof,consumerSha:auth.consumerSha,...(auth.receipt?{receipt:auth.receipt}:{})};
+ const lease=lib.nhBeginRegular734(owner);if(lease?.status!=='ok'||!lease.leaseId)return {status:'held',reason:'NH_REGULAR_LIBRARY_HELD'};
+ const scoped={...owner,leaseId:lease.leaseId};let result;
+ try{
+  result=fn({post(path,input){
+    if(path!=='/krstock/quote/v1/currentDaily')return {status:400};
+    const r=lib.nhDailyClose734({...scoped,input});
+    if(!Number.isInteger(r?.status))return {status:503};
+    return {...r,unadjustedVerified:auth.nhUnadjustedReviewed===true};
+   },publishMaster(master){return typeof lib.nhPublishMaster734==='function'?lib.nhPublishMaster734({...master,...scoped}):{status:'held'};}});
+ }finally{const completion=lib.nhFinishRegular734(scoped);if(completion?.status!=='ok')throw Error('NH_LIBRARY_RELEASE_HELD');}
+ return result;
+}

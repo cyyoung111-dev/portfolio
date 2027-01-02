@@ -370,6 +370,10 @@ async function teCodeLookup(code) {
 }
 
 function openAddTrade(prefill, forceTradeType) {
+  // A read-only projection must never mutate or close a stale local ledger
+  // editor. The owner chooses/creates the real source row in the fixed
+  // Google-owner session instead. No private trade values leave this page.
+  if(typeof _openOwnerTradeManagement734_==='function'&&_openOwnerTradeManagement734_())return;
   _editingTradeId = prefill?.id ?? null;
   _teIsNewMode = false;
   _teNewSectorFilter = '';
@@ -702,6 +706,10 @@ function _validateTradeTimelineCorrection(candidate, editingId) {
 }
 
 function saveTrade() {
+  if(typeof _ownerTradeManaged734_==='function'&&_ownerTradeManaged734_()){
+    const error=$el('te-error');if(error){error.textContent='운영 원장 등록·수정 버튼에서 소유자 원장으로 연결하십시오. 미저장 입력은 그대로 유지됩니다.';error.style.display='block';}
+    return;
+  }
   const f         = id => $el(id);
   const err       = f('te-error');
   const name      = f('te-name').value.trim();

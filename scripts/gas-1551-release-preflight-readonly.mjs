@@ -7,8 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {inspectManifestPair} from './gas-manifest-pair-readonly.mjs';
 import {prepareCloseQueueRelease,gitBlob} from './prepare-gas9319-close-queue-release.mjs';
 import {prepareSnapshotSplitScheduledCandidate} from './prepare-snapshot-split-scheduled-candidate.mjs';
-import {assertGasReleaseReady,deploymentIdFromWebAppUrl} from './deploy-gas.mjs';
-import {fetchGoogleAuditToken} from './audit-published-gas-gate-readonly.mjs';
+import {assertGasReleaseReady} from './deploy-gas.mjs';
 import {supportsPublishedFundNavGasVersion} from './issue860-fund-nav-release-compat.mjs';
 
 const REPO='cyyoung111-dev/portfolio';
@@ -63,18 +62,6 @@ export async function inspect1551Project({scriptId,deploymentId,serverName,acces
   writerIdleVerified:false,allTriggerOwnersVerified:false,...fences};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- try{
-  if(process.argv[2]!=='--read-project') console.log(JSON.stringify(prepare1551ReadOnlyEvidence().report));
-  else{
-   assertReadOnlyDispatch(process.env);
-   const token=await fetchGoogleAuditToken({clasprc:process.env.CLASPRC_JSON});
-   const out=await inspect1551Project({scriptId:process.env.GAS_SCRIPT_ID,deploymentId:process.env.GAS_DEPLOYMENT_ID||deploymentIdFromWebAppUrl(process.env.GAS_WEB_APP_URL||''),
-    serverName:process.env.GAS_SERVER_FILE_NAME,accessToken:token});
-   console.log(JSON.stringify(out));
-   if(out.status!=='OBSERVED')process.exitCode=2;
-  }
- }catch{
-  console.log(JSON.stringify({status:'BLOCKED',reason:'GAS_1551_PREFLIGHT_UNVERIFIED',...fences}));
-  process.exitCode=2;
- }
+ console.error('RETIRED_LEGACY_RELEASE_PREFLIGHT');
+ process.exitCode=2;
 }

@@ -165,7 +165,8 @@ async function previewPartialPortfolioStoredPricesReadOnly() {
 
 export function composePcMobilePartialProofReview(review=preparePcMobileCombinedReview()) {
   assert.equal(gitBlob(review.candidate),'1ce903adbaed50d86637b37a30c92fdf1b9369e8','combined holdings GAS drift');
-  assert.equal(gitBlob(review.webReceipt),'9f290e7be38080ccb68c064187081f2e0731b89c','combined holdings web drift');
+  // Combined receipt fixture retains its original diagnostics plus the separately reviewed display-status branch.
+  assert.equal(gitBlob(review.webReceipt),'bddea91be42f1ba1351423a350eb82d53f17c1a9','combined holdings web drift');
   let gas=replaceOne(review.candidate,'holdingsReceiptAvailable:true','holdingsReceiptAvailable:true,ledgerProofAvailable:true');
   const readGet="  if (e&&e.parameter&&e.parameter.action==='readStoredPriceLookup')";
   gas=replaceOne(gas,readGet,"  if (e&&e.parameter&&e.parameter.action==='readPortfolioLedgerDigest') return _storedPriceJson_('error',{errorCode:'POST_ONLY'});\n"+readGet);

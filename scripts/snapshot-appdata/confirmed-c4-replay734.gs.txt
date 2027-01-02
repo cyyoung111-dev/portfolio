@@ -1,0 +1,42 @@
+// C4 correction/recovery uses the same normal monthly engine in a shadow
+// namespace. No second live Writer, no production promotion function.
+function _makeC4ReplayCoordinator734_(io){
+ const c=_confirmedInputCanonical_,same=(x,y)=>c(x)===c(y),fail=k=>{throw Error('C4_REPLAY_'+k);};
+ const day=_makeConfirmedCanonicalDayValidator_();
+ if(!io||!['readJob','readLiveHead','readNext','applyShadow','advance','verifyClosure','markReady','now'].every(k=>typeof io[k]==='function'))fail('PORT');
+ function step(maxSteps=1){
+  if(!Number.isSafeInteger(maxSteps)||maxSteps<1||maxSteps>4)fail('BUDGET');
+  let progress=0;
+  while(progress<maxSteps){
+   const j=io.readJob();
+   if(!j)return {status:'IDLE',progress,candidate:true};
+   if(j.state==='READY_FOR_REVIEW')return {status:j.state,progress,candidate:true};
+   if(j.state!=='REPLAY'||
+    !day(j.from)||!day(j.through)||j.from>j.through||!j.baseLive||
+    typeof j.jobSha!=='string'||!/^[a-f0-9]{64}$/.test(j.jobSha))fail('JOB');
+   // New production input supersedes old comparison basis; never overwrite it.
+   if(!same(io.readLiveHead(),j.baseLive))return {status:'REBASE_REQUIRED',progress,candidate:true};
+   const next=io.readNext(j,io.now());
+   if(!next||next.status==='WAIT')return {status:'WAIT',progress,candidate:true};
+   if(next.status==='END'){
+    // Complete affected-date list, predecessor chain, equality of unaffected
+    // history, verified external restore closure and exact replay target must
+    // be checked by the shadow authority. A local result is not sufficient.
+    if(io.verifyClosure(j,next)!==true)return {status:'VERIFY_HELD',progress,candidate:true};
+    if(!same(io.readLiveHead(),j.baseLive))return {status:'REBASE_REQUIRED',progress,candidate:true};
+    if(io.markReady(j,next)!==true)return {status:'CHECKPOINT_HELD',progress,candidate:true};
+    return {status:'READY_FOR_REVIEW',progress,candidate:true};
+   }
+   if(next.status!=='WORK'||!next.work||next.work.scope!=='C4_ISOLATED734'||
+      !day(next.work.date)||next.work.date>j.through||typeof next.cursor!=='string'||!next.cursor||
+      (j.lastDate&&next.work.date<j.lastDate))fail('WORK');
+   const r=io.applyShadow(j,next.work);
+   if(!r||!['COMMITTED','RECONCILED','NO_CHANGE'].includes(r.status))return {status:r?.status||'WAIT',progress,candidate:true};
+   if(!r.head||r.candidate!==true)fail('SHADOW_RECEIPT');
+   if(io.advance(j,next,r)!==true)return {status:'CHECKPOINT_HELD',progress,candidate:true};
+   progress++;
+  }
+  return {status:'RESUME',progress,candidate:true};
+ }
+ return {step};
+}

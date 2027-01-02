@@ -1,0 +1,225 @@
+// Issue #734: display-only materialized view. Nothing here writes financial originals.
+// This file is installed in the independent owner project, with its existing Drive.file/Sheets scopes.
+const OPERATING_DISPLAY_KEY734_='issue734_display_copy_id_v1';
+function _operatingDisplayHash734_(s){
+ return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8).map(b=>(b&255).toString(16).padStart(2,'0')).join('');
+}
+function _operatingDisplayEnvelope734_(view,projection,ledger,dividends){
+ if(!view?.latest||view.lastCommitInputMatchesCurrent!==true||projection?.scope!=='STORED_DATE_RECONCILED_ACCOUNT_READ_ONLY'||
+    JSON.stringify(view.checkpoint)!==JSON.stringify(projection.checkpoint)||projection.date!==view.latest.date||
+    projection.unverifiedCodes.length!==0||projection.verifiedCodes.length!==view.latest.count||
+    !Array.isArray(ledger)||!Array.isArray(dividends))throw Error('DISPLAY_COPY_NOT_RECONCILED');
+ // Do not copy credentials, control references, RAW, source IDs, memo or transaction IDs.
+ const trades=ledger.filter(r=>Array.isArray(r)&&typeof r[0]==='string'&&r[0]<=view.latest.date)
+  .map(r=>({date:r[0],tradeType:r[1],acct:r[2],name:r[3],code:r[4],qty:r[5],price:r[6],assetType:r[7],ratio:r[9],fractionalCash:r[10]}));
+ const data={schema:1,scope:'CONFIRMED_STORED_DISPLAY_ONLY',date:view.latest.date,generation:view.checkpoint[1],
+  latest:view.latest,history:view.history,accountRows:projection.accountRows,positions:view.positions.map(r=>r.slice(0,11)),trades,dividends};
+ if(!Number.isSafeInteger(data.generation)||data.generation<1||!data.accountRows.length)throw Error('DISPLAY_COPY_INVALID');
+ return data;
+}
+// Exact verified domestic close prices are a display overlay only. They never
+// replace the stored snapshot, carry a NAV value forward, or authorize writes.
+function _verifiedCloseDisplayOverlay734_(date,storedDate,codes,coverage,prior){
+ if(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||date<=storedDate||
+    !Array.isArray(codes)||!codes.length||codes.length>500||new Set(codes).size!==codes.length||
+    coverage?.date!==date||coverage?.outcome!=='DOMESTIC_EVIDENCE_READY'||coverage.publicationAuthorized!==false||
+    !Array.isArray(coverage.missing)||coverage.missing.length||coverage.refs?.length!==1||
+    coverage.refs[0].kind!=='closingPrices'||!Array.isArray(coverage.refs[0].rows))return null;
+ const rows=coverage.refs[0].rows,old=prior?.inputs?.closingPrices?.data;
+ if(!Array.isArray(old)||rows.some(r=>!Array.isArray(r)||r[0]!==date||!codes.includes(r[1]))||
+    new Set(rows.map(r=>r[1])).size!==rows.length)return null;
+ const prices=[];
+ for(const code of codes.slice().sort()){
+  const fresh=rows.filter(r=>r[0]===date&&r[1]===code);
+  // The verified coverage reader already proves the exact set of unchanged
+  // rows; only same-date original rows may supply omitted identical prices.
+  const match=fresh.length?fresh:old.filter(r=>r[0]===date&&r[1]===code);
+  if(match.length!==1||typeof code!=='string'||!code||code.length>24||
+     !Number.isFinite(match[0][3])||match[0][3]<=0||!['NH_CLOSE','KRX'].includes(match[0][5]))return null;
+  prices.push({code,price:match[0][3],currency:'KRW'});
+ }
+ return {scope:'VERIFIED_DOMESTIC_CLOSE_ONLY734',date,count:prices.length,prices,financialWrites:0};
+}
+// This is a separate read-only valuation computed from the authenticated
+// current ledger, not a mark-to-market of stale snapshot quantities.
+// Existing source rows remain unchanged and no snapshot/financial journal
+// can consume the explicitly unconfirmed provisional result.
+function _ownerProvisionalClose734_(prior,manifest,overlay,coverage){
+ const date=overlay.date,old=prior.inputs.closingPrices.data,raw=coverage.refs[0].rows;
+ const verifiedCloseRows=overlay.prices.map(q=>{
+  const fresh=raw.filter(r=>r[1]===q.code&&r[0]===date);
+  const found=fresh.length?fresh:old.filter(r=>r[1]===q.code&&r[0]===date);
+  if(found.length!==1||found[0][3]!==q.price||!['NH_CLOSE','KRX'].includes(found[0][5]))throw Error('PROVISIONAL_CLOSE_BINDING');
+  return found[0].slice();
+ });
+ const inputs=Object.fromEntries(Object.entries(prior.inputs).map(([n,v])=>[n,v.data]));
+ const result=_makeConfirmedFinancialCalculator_('DISPLAY_ONLY_PROVISIONAL734')({
+  kind:'PROVISIONAL_DISPLAY734',date,calculationVersion:prior.calculationVersion,manifest,inputs,verifiedCloseRows});
+ if(result?.scope!=='PROVISIONAL_DISPLAY_ONLY734'||result.confirmed!==false||result.financialWrites!==0||!Array.isArray(result.rows)||!result.rows.length)
+  throw Error('PROVISIONAL_RESULT');
+ const positions=result.rows.map(r=>({code:r[1],name:r[2],qty:r[3],cost:r[5],value:r[7],pnl:r[8],source:r[10]}));
+ const totals=positions.reduce((t,r)=>{
+  if(![r.qty,r.cost,r.value,r.pnl].every(Number.isFinite)||r.qty<=0||r.cost<0||r.value<0||r.value-r.cost!==r.pnl)throw Error('PROVISIONAL_TOTALS');
+  return {cost:t.cost+r.cost,value:t.value+r.value,pnl:t.pnl+r.pnl};
+ },{cost:0,value:0,pnl:0});
+ if(!Object.values(totals).every(Number.isSafeInteger)||totals.value-totals.cost!==totals.pnl)throw Error('PROVISIONAL_TOTALS');
+ return {scope:result.scope,financialWrites:0,confirmed:false,date,sourceGeneration:prior.generation,
+  count:positions.length,...totals,positions,fxAsOf:manifest.components.fx.marketDates?.FX||null};
+}
+// Display evidence only: never fetch a provider or create an approval. All
+// times are captured observation times, not claimed provider release times.
+function _ownerDisplaySourceLane734_(date,kind,coverage,now){
+ const unknown={kind,state:'UNVERIFIED',observedAt:null};
+ if(coverage?.date!==date||coverage.publicationAuthorized!==false||!Array.isArray(coverage.refs)||!Array.isArray(coverage.missing))return unknown;
+ const hits=coverage.refs.filter(r=>r.kind===kind),miss=coverage.missing.filter(r=>r.kind===kind);
+ if(hits.length===1&&miss.length===0&&coverage.outcome==='DOMESTIC_EVIDENCE_READY'&&
+    Number.isSafeInteger(hits[0].observedAt)&&hits[0].observedAt>0&&hits[0].observedAt<=now)
+  return {kind,state:'VERIFIED',observedAt:hits[0].observedAt};
+ if(hits.length===0&&miss.length===1&&miss[0].reason==='NO_PUBLISHED_ROWS')return {kind,state:'NOT_PUBLISHED_ON_OBSERVATION',observedAt:null};
+ return unknown;
+}
+function _ownerDisplaySourceStatus734_(env,cfg,prior,date,source,policy,refs,closeCoverage){
+ const now=env.now(),same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const lanes=[_ownerDisplaySourceLane734_(date,'closingPrices',closeCoverage,now)];
+ for(const kind of ['F00001','F00002']){
+  let coverage=null;
+  try{
+   coverage=_readJointScheduledDomesticCoverage734_(env,cfg,prior,date,false,
+    {date,expectedSource:source,expiresAt:policy.body.expiresAt,planRef:refs[kind]},[kind]);
+   if(!same(coverage?.source,source))coverage=null;
+  }catch(_){/* An unavailable optional lane is not a publication claim. */}
+  lanes.push(_ownerDisplaySourceLane734_(date,kind,coverage,now));
+ }
+ // Reuse only the authenticated retained receipt, not a public fetch. Its
+ // presence is deliberately NOT described as verified financial coverage.
+ let fx={kind:'fx',state:'UNVERIFIED',observedAt:null};
+ try{
+  const retained=JSON.parse(env.get('confirmed_install_'+cfg.epoch+'_joint_auto_kmb_'+date)||'null');
+  if(retained?.date===date&&same(retained.observedSource,source)&&retained.rawRef){
+   const raw=_readJointCashRecord734_(env,cfg,retained.rawRef,'kmb-fx-source'),observedAt=Date.parse(raw.observedAt);
+   if(raw.target===date&&same(raw.expectedSource,source)&&raw.scope==='KMB_MAR_SOURCE_ONLY'&&
+      raw.provider==='KMB_MAR_2026'&&raw.sourceMode==='KMB_DATED_HTML_MAR_2026'&&
+      /^[a-f0-9]{64}$/.test(raw.rawSha||'')&&Number.isSafeInteger(observedAt)&&observedAt>0&&observedAt<=now)
+    fx={kind:'fx',state:'RECEIPT_RETAINED',observedAt};
+  }
+ }catch(_){/* No read-through or new source collection. */}
+ lanes.push(fx);
+ return {scope:'SOURCE_OBSERVATIONS_DISPLAY_ONLY734',date,financialWrites:0,lanes};
+}
+// Read only inside the existing owner display lease; reuse reviewed,
+// exact-date RAW replay/immutable extracts. No vendor collection.
+function _ownerReadCloseDisplayOverlay734_(p,pre,storedDate){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=p.cfg,same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const a=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg),before=a.inspect();
+ if(before.pending!==false||!same(pre,before))return null;
+ const prior=a.io.lock(()=>a.io.readCommittedInputs()),verified=_confirmedInputManifest_(prior,env.hash),source=verified.source;
+ if(!same(source,before.source))return null;
+ const today=new Date(env.now()+32400000).toISOString().slice(0,10);
+ const candidates=_jointRollingAdmittedPolicies734_(env,cfg).flatMap(w=>w.body.draft.targets.map(row=>({w,date:row.date})))
+  .filter(x=>x.date>storedDate&&x.date<=today).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,3);
+ for(const {w,date} of candidates){
+  const policy=_jointYearEndPolicy734_(env,cfg,w.ref,env.now(),true);
+  if(!policy?.rolling)continue;
+  const refs=_jointRollingTargetPlans734_(env,cfg,policy,date);
+  const archive={date,expectedSource:source,expiresAt:policy.body.expiresAt,planRef:refs.closingPrices};
+  const coverage=_readJointScheduledDomesticCoverage734_(env,cfg,prior,date,true,archive,['closingPrices']);
+  if(!same(coverage.source,source))return null;
+  const overlay=_verifiedCloseDisplayOverlay734_(date,storedDate,_independentDomesticCloseCodes734_(prior,date),coverage,prior);
+  if(overlay){
+   let sourceStatus=null;try{sourceStatus=_ownerDisplaySourceStatus734_(env,cfg,prior,date,source,policy,refs,coverage);}catch(_){}
+   let provisional=null;
+   try{provisional=_ownerProvisionalClose734_(prior,verified.manifest,overlay,coverage);}catch(_){/* Preserve verified close-only display if any valuation input is incomplete. */}
+   if(same(a.inspect(),before)&&same(_jointYearEndPolicy734_(env,cfg,w.ref,env.now(),true),policy))
+    return {...overlay,...(sourceStatus?{sourceStatus}:{}),...(provisional?{provisional}:{})};
+  }
+ }
+ return null;
+}
+function _ownerRefreshExistingAppDisplay734_(){
+ const props=PropertiesService.getScriptProperties(),p=_confirmedInstalledPorts_();
+ const fileId=props.getProperty(OPERATING_DISPLAY_KEY734_);
+ if(!fileId)return {outcome:'DISPLAY_COPY_NOT_CONFIGURED'};
+ return p.operatingIo.withExecutionLease(()=>{
+  const control=p.ownerIo.readOwnerControl();
+  if(!control?.ownerVerified||control.routeActive!==true||control.legacyExcluded!==true||control.epoch!==p.cfg.epoch||control.projectId!==p.cfg.projectId)throw Error('DISPLAY_COPY_CONTROL');
+  const auth={epoch:p.cfg.epoch,credential:p.operatingIo.readOwnerCredential()};
+  // A cheap control-independent read of the display header permits unchanged generation to be compared after the verified capture.
+  const runtime=_openConfirmedPortfolioGasRuntime_(p.cfg);
+  const pre=runtime.inspect(),existing=Sheets.Spreadsheets.Values.get(fileId,'Display!A1:E1').values?.[0]||[];
+  if(pre.pending!==false)throw Error('DISPLAY_COPY_PENDING');
+  // Dividend disclosures change independently of a financial snapshot. Read
+  // the verified owner lane in the existing lease, never revalue or publish originals.
+  const dividendReadSupported=typeof p.operatingIo.readDividendHistory==='function';
+  let dividend=null;
+  if(dividendReadSupported)try{dividend=p.operatingIo.readDividendHistory();}catch(_){}
+  const dividendVerified=dividend?.scope==='PER_SHARE_DISTRIBUTION_ONLY'&&dividend.available===true&&
+   dividend.actualCashAvailable===false&&Array.isArray(dividend.rows);
+  let view=null;
+  const n=Number(existing[3]),sameGeneration=existing[0]==='PORTFOLIO734_DISPLAY_ONLY'&&Number(existing[1])===pre.snapshotGeneration&&
+   /^[a-f0-9]{64}$/.test(String(existing[2]))&&Number.isSafeInteger(n)&&n>0&&n<=120;
+  // A new close receipt can arrive without any new persisted snapshot.
+  // Reuse the exact already-verified display copy rather than revaluing it.
+  if(sameGeneration){
+   const old=Sheets.Spreadsheets.Values.get(fileId,'Display!A1:E'+(n+1)).values||[];
+   if(JSON.stringify(old[0])!==JSON.stringify(existing)||old.length!==n+1||old.slice(1).some(r=>typeof r[0]!=='string'||!r[0].startsWith('v1:')))throw Error('DISPLAY_COPY_READBACK');
+   const text=old.slice(1).map(r=>r[0].slice(3)).join('');
+   if(_operatingDisplayHash734_(text)!==existing[2])throw Error('DISPLAY_COPY_READBACK');
+   view=JSON.parse(text);
+   if(view.scope!=='CONFIRMED_STORED_DISPLAY_ONLY'||view.schema!==1||view.generation!==pre.snapshotGeneration||view.date!==existing[4])throw Error('DISPLAY_COPY_BINDING');
+  }else{
+   view=runtime.readForExistingAppDisplay734(auth,dividendVerified?dividend.rows:[]);
+  }
+  if(!Array.isArray(view.dividends))throw Error('DISPLAY_COPY_BINDING');
+  const priorDividends=view.dividends;
+  // Failure or unavailable source must not erase already verified rows from a
+  // same-generation private display. Freshness is separate from cash receipt.
+  const nextDividends=dividendVerified?dividend.rows:priorDividends;
+  const nextDividendStatus=dividendVerified?'VERIFIED':priorDividends.length?'STALE':'UNAVAILABLE';
+  const dividendChanged=dividendReadSupported&&(JSON.stringify(priorDividends)!==JSON.stringify(nextDividends)||
+   view.dividendReadStatus!==nextDividendStatus);
+  let overlay=null;try{overlay=_ownerReadCloseDisplayOverlay734_(p,pre,view.date);}catch(_){/* verified saved evaluation remains available */}
+  // Master sync follows verified display capture, and may be retried on
+  // an unchanged refresh. A held NH link must never invalidate saved display.
+  const resultWithNh=(result)=>{
+   let nh=null;try{if(typeof _ownerSyncNhDisplayMasterGas734_==='function')nh=_ownerSyncNhDisplayMasterGas734_(p,pre,view);}catch(_){}
+   return nh?{...result,nhMaster:nh}:result;
+  };
+  if(sameGeneration&&!dividendChanged&&JSON.stringify(view.closeOverlay??null)===JSON.stringify(overlay))return resultWithNh({outcome:'DISPLAY_COPY_UNCHANGED',date:view.date});
+  view={...view};delete view.closeOverlay;if(overlay)view.closeOverlay=overlay;
+  if(dividendReadSupported){view.dividends=nextDividends;view.dividendReadStatus=nextDividendStatus;}
+  if(_confirmedInputCanonical_(runtime.inspect())!==_confirmedInputCanonical_(pre))throw Error('DISPLAY_COPY_PENDING');
+  const body=JSON.stringify(view),sha=_operatingDisplayHash734_(body),prefix='v1:';
+  // Only the explicitly configured private display sheet, never a financial source or backup.
+  const meta=Drive.Files.get(fileId,{fields:'id,mimeType,trashed,ownedByMe,permissions(type,role)'});
+  if(meta.mimeType!=='application/vnd.google-apps.spreadsheet'||meta.trashed||meta.ownedByMe!==true||
+    !Array.isArray(meta.permissions)||meta.permissions.length!==1||meta.permissions[0].type!=='user'||meta.permissions[0].role!=='owner')throw Error('DISPLAY_COPY_NOT_PRIVATE');
+  const header=Sheets.Spreadsheets.Values.get(fileId,'Display!A1:E1').values?.[0]||[];
+  if(header[0]!=='PORTFOLIO734_DISPLAY_ONLY'||header[1]===undefined)throw Error('DISPLAY_COPY_BINDING');
+  if(header[2]===sha&&Number(header[1])===view.generation)return resultWithNh({outcome:'DISPLAY_COPY_UNCHANGED',date:view.date,count:view.latest.count});
+  // Sheets batchUpdate is atomic: write both payload and commit header together.
+  const chunks=[];for(let i=0;i<body.length;i+=18000)chunks.push(prefix+body.slice(i,i+18000));
+  if(chunks.length>120||Number(header[1])>view.generation)throw Error('DISPLAY_COPY_RANGE');
+  const vals=[[{userEnteredValue:{stringValue:'PORTFOLIO734_DISPLAY_ONLY'}},{userEnteredValue:{numberValue:view.generation}},
+   {userEnteredValue:{stringValue:sha}},{userEnteredValue:{numberValue:chunks.length}},{userEnteredValue:{stringValue:view.date}}]]
+   .concat(chunks.map(x=>[{userEnteredValue:{stringValue:x}}]));
+  const sheetMeta=Sheets.Spreadsheets.get(fileId,{fields:'sheets(properties(sheetId,title,gridProperties)' + ')'}).sheets;
+  if(sheetMeta.length!==1||sheetMeta[0].properties.title!=='Display')throw Error('DISPLAY_COPY_TAB');
+  Sheets.Spreadsheets.batchUpdate({requests:[{updateCells:{range:{sheetId:sheetMeta[0].properties.sheetId,startRowIndex:0,endRowIndex:121,startColumnIndex:0,endColumnIndex:5},rows:vals.map(values=>({values})),fields:'userEnteredValue'}}]},fileId);
+  const checked=Sheets.Spreadsheets.Values.get(fileId,'Display!A1:E'+(chunks.length+1)).values;
+  if(checked[0][2]!==sha||_operatingDisplayHash734_(checked.slice(1).map(r=>String(r[0]).slice(3)).join(''))!==sha)throw Error('DISPLAY_COPY_READBACK');
+  return resultWithNh({outcome:'DISPLAY_COPY_VERIFIED',date:view.date,count:view.latest.count});
+ });
+}
+// Initial provisioning is owner/editor only. Existing owner scope, no sharing changes.
+// The ID is to be transferred only through private owner project settings.
+function ownerPrepareExistingAppDisplay734(){
+ const props=PropertiesService.getScriptProperties();
+ if(props.getProperty(OPERATING_DISPLAY_KEY734_))throw Error('DISPLAY_COPY_ALREADY_CONFIGURED');
+ const p=_confirmedInstalledPorts_(),c=p.ownerIo.withVerifiedReadFence(()=>p.ownerIo.readOwnerControl());
+ if(!c?.ownerVerified||c.routeActive!==true||c.legacyExcluded!==true)throw Error('DISPLAY_COPY_CONTROL');
+ const file=Sheets.Spreadsheets.create({properties:{title:'Portfolio734 private display copy'},sheets:[{properties:{title:'Display',gridProperties:{rowCount:121,columnCount:5}}}]});
+ const fileId=file.spreadsheetId;
+ Sheets.Spreadsheets.Values.update({values:[['PORTFOLIO734_DISPLAY_ONLY',0,'',0,'']]},fileId,'Display!A1:E1',{valueInputOption:'RAW'});
+ props.setProperty(OPERATING_DISPLAY_KEY734_,fileId);
+ const r=_ownerRefreshExistingAppDisplay734_();console.log(JSON.stringify(r));return r;
+}

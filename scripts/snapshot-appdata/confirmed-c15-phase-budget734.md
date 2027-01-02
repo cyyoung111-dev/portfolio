@@ -1,0 +1,21 @@
+# C15 exact-date phase admission and renewal priority — candidate only (2026-12-30 KST)
+
+Baseline: installed and independently read back 5d9d81968124c763b2ff90edf01ae50f4e2b4eb7; Issue #734 evidence comments 8210016709 and 8210082830. User approved candidate changes and CI at 13:42 KST, **not installation**.
+
+## Observed facts
+- 13:19:51 dispatcher: 62.954 s, DEADLINE_OR_BACKUP_HELD. Exact next job C_JOINT_DATE 2026-12-29, immutable cost 300 s; 330 s invocation envelope left only approximately 267 s. At 13:34:26 diagnostic: CLEAN, no pending, matching task and source, active window until 21:45, approval until 2027-01-05 00:00, renewal until 13:59:29, no current backup hold. The historical backup marker was not logged at 13:20.
+- Next 13:34:51 dispatcher entered exact joint: JOINT_CASH_EVIDENCE_HELD at 13:36:07, INDEX_VERIFIED at 13:36:21, 90.232 s. Renewal at 13:34:26 failed OWNER_STAGE_BUSY. The exact missing evidence categories were not included in the old log.
+- This is not a confirmed valuation. The exact receipt/proof absence is still to be classified by the new bounded log or an approved read. No guessed receipt, financial write, or manual dispatch.
+
+## Changed process
+1. Keep the original 300 s reviewed work cap and 330 s total envelope. For a current, exact, unstarted C_JOINT_DATE with *absent* joint journal only, the first-phase entry threshold is 180 s: existing candidate preflight 150 s plus 30 s margin. This is not a new publisher and does not authorize or reduce the existing review/publish gates (120 s), readback (60 s), evaluation (90/45 s), or uncertain resume (240 s). All phase starts use strict real remaining invocation, exact duty deadline, active approval and actual control expiry, plus backup hold. A STARTED/PERSISTED/unknown journal keeps the full reviewed threshold. Unknown or changed pointers remain held.
+2. In the compact index, when the otherwise earliest due task is an exact joint for a date, an already due, unexpired, approved same-date NAV/close/FX task is selected first. Other dates, future windows, expired obligations, previously verified/ACKed occurrences, whole-role and unrelated duties are not promoted or re-opened. Existing backoff and automatic reconciliation remain; if no approved prerequisite remains, report the missing category rather than fabricate authority or force the provider.
+3. For a new due clean-frontier claim with verified lease near the existing 31-minute full guard, yield before remote verification and claim so existing renewal can finish. A DIRTY/stale or missed frontier still reconciles first; an unresolved joint cannot originate maintenance while renewal is due. Pending readback stays first, idle remains cheap, physical 3 reservations unchanged. This does not suppress mandatory renewal. Short waits may remain; no effective approval is extended.
+4. Structured allowlisted missing categories/reasons and bounded joint phase metrics are included in the existing one outcome log. No raw provider text, price, account, or credential is emitted by the new missing mapping.
+
+## Tests and deployment boundary
+- Synthetic exact 63s admission vs 300s work cap; absence vs STARTED/PERSISTED/unknown; backup hold; phase deadline/effective approval/control; exact dependency order independent of list order; future/expired/different-date tasks; renewal priority; pending recovery; bounded redaction.
+- Reuse installed function digest anchors from confirmed-c15-rebind734.json and earlier selection manifests. New manifest adds 8 declarations (5 replacements, 3 additions). Historical manifest is unchanged and **previous installation grant may not be reused for this candidate**. Actual installation requires source comparison, new exact selection/rebind package, current authority and separate authorization. Do not weaken validation or run the old pinned rebind against these changed sources.
+- Local isolated JS fixture run: 5 new and 9 related existing tests, all passed; full CI is required separately. No production changes.
+
+Superseded selection: [execution-phase recovery](confirmed-c15-execution-phase734.md) updates the manifest to nine declarations and retains the original installed anchors. The eight-declaration candidate must not be installed separately.

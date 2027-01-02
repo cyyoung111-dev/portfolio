@@ -1,0 +1,294 @@
+// Read-only common producer. The active legacy plan and windows come from
+// the already verified owner epoch; the caller supplies times, not terms,
+// prices, calendar claims, route names, digests, or execution authority.
+function _c46ProduceTerms734_(env,legacy,basis,cold,request,all){
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),same=(a,b)=>c(a)===c(b),day=_makeConfirmedCanonicalDayValidator_(),
+  hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),num=Number.isSafeInteger,ok=(v,k)=>{if(!v)throw Error('C46_PRODUCER_'+k)};
+ const active=basis.live?.active,a=basis.a,work=cold.value.projection.body.history.work,bundle=cold.restored.bundle,
+  {ledger,referenceData}=bundle.inputs,required=cold.value.projection.body.handoff.body.requiredDates;
+ const from=request.from,until=request.operatingUntil;
+ ok(active?.eligible===true&&active.plan?.ownerReviewed===true&&active.plan.scope==='SOURCE_COLLECTION_ONLY'&&
+  same(a.active,active.planRef)&&same(a.activation,active.activationRef)&&same(a.policyRef,active.policyRef)&&
+  hex(a.ref?.sha)&&hex(a.consumerSha)&&num(from)&&from<=env.now()&&num(until)&&until>env.now()+15000&&
+  until<=Math.min(a.expiresAt,active.expiresAt)&&Array.isArray(a.windows)&&Array.isArray(work?.tasks)&&Array.isArray(active.plan.jobs)&&
+  ledger.confirmed&&referenceData.confirmed&&h(ledger.data)===ledger.contentSha&&h(referenceData.data)===referenceData.contentSha,'BASIS');
+ const jobs=active.plan.jobs,dates=[...new Set(required.concat(jobs.map(j=>j.runDate)))].sort(),
+  jobsByRun=new Map(),navByTarget=new Map(),windowIndex=new Map();
+ function add(m,k,v){const list=m.get(k)??[];list.push(v);m.set(k,list);}
+ for(const j of jobs){add(jobsByRun,j.runDate,j);if(j.kind==='NAV'&&j.code&&j.from===j.to&&j.runDayStatus==='OPEN')add(navByTarget,c([j.code,j.from]),j);}
+ for(const w of a.windows)if(w.authorized===true&&w.operation==='C_MARKET_DATE'&&w.route===w.operation&&w.fullRole===false&&
+  w.planSha===active.planRef.sha&&num(w.earliest)&&num(w.deadline)&&num(w.costMs)&&w.costMs>0&&w.earliest+w.costMs<w.deadline&&w.expiresAt===w.deadline)
+  add(windowIndex,c([w.date,w.runDay,w.lane,w.sourceKind]),w);
+ ok(dates.length>0&&dates.length<=70&&dates.every(day),'DATES');
+ const finance=a.windows.filter(w=>['C_JOINT_DATE','C_EVALUATE_DATE'].includes(w.route)&&w.authorized===true&&
+  w.operation===w.route&&w.fullRole===false&&w.planSha===active.planRef.sha&&num(w.costMs)&&w.costMs>0);
+ ok(finance.length>0,'FINANCE_BUDGET');
+ const financeCostMs=Math.max(...finance.map(w=>w.costMs));ok(financeCostMs<135000,'FINANCE_BUDGET');
+ const policy={from,until,roles:{dispatch:basis.roles.DISPATCH,backup:basis.roles.BACKUP},
+  planRetryMs:900000,renewLeadMs:15000};
+ const grant={from,until,renewAt:until-1000,policySha:h(policy),operations:['DISPATCH','PLAN','SOURCE','FINANCE','VALUATION','BACKUP']};
+ const nextDate=d=>new Date(Date.parse(d+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+ // The old window is evidence of exact economic scope only. Its elapsed
+ // deadline is not a permission. The new independent release must approve
+ // the derived date and operatingUntil before any source query is possible.
+ const funds={F00001:{classId:'008942',provider:'HANWHA_2045_CRPE'},F00002:{classId:'KR5223AQ0185',provider:'KB_VALUE_ST'}};
+ const assetMarkets={},catalog=[],sessions=[],retained=[],raws=new Map(),block=new Map(),authority=new Map();
+ const master=referenceData.data.codeRows;
+ for(const row of master){
+  ok(Array.isArray(row)&&typeof row[0]==='string'&&!assetMarkets[row[0]],'MASTER');
+  const code=row[0];
+  assetMarkets[code]=funds[code]?'NAV:'+code:/^[0-9][0-9A-Z]{5}$/.test(code)&&['KRW',''].includes(row[4])&&/^(KR|KRX|KOSPI|KOSDAQ)$/.test(String(row[5]).toUpperCase())?'KRX':'UNKNOWN:'+code;
+ }
+ assetMarkets.USD='FX';
+ const holdings=_makeC4CheckpointCalculator734_('C46_HOLDINGS');
+ const root='confirmed_install_'+legacy.epoch+'_',legacySource=_confirmedInputManifest_(bundle,env.hash).source;
+ const bytesHash=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ const readRaw=ref=>{
+  const p=JSON.parse(ref),f=env.readAppData(p);ok(f?.name===p.name,'RAW_IDENTITY');
+  const v=_confirmedPortableEvidenceBody734_(legacy,p,f?.text,{hash:env.hash,
+   hashBase64:s=>bytesHash(Utilities.base64Decode(s))}).v;
+  ok(v.kind==='market-raw'||p.name.includes('-market-raw-'),'RAW');
+  return Utilities.base64Decode(v.base64);
+ };
+ const readCache=new Map(),readEnv={...env,readAppData:r=>{const k=c(r);if(!readCache.has(k))readCache.set(k,env.readAppData(r));return readCache.get(k)}};
+ const reader=_makeC42LegacySourceReader734_(readEnv,legacy,{hashBytes:bytesHash,readPrivateRaw:readRaw,
+  decodeRaw:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),decodeBase64:s=>Utilities.base64Decode(s),
+  resolveOriginalPrior:s=>same(s,legacySource)?bundle:null,verifyKmbObservationPolicy:()=>false});
+ const collect=(asset,date,market,j,w,cal)=>{
+  const source=market==='KRX'?'NH':'KOFIA',classId=source==='NH'?asset:funds[asset].classId;
+  const authorityGeneration=h([a.ref,active.planRef,active.activationRef,w,j,date,until]);
+  const contract={source,asset,classId,validFrom:date,validUntil:nextDate(date),until,
+   sourceProof:{planRef:active.planRef,activationRef:active.activationRef,approvalRef:a.ref,
+    windowSha:h(w),calendarSha:j.calendarEvidenceSha,contractSha:source==='NH'?j.nhContractSha:j.navCalendarEvidenceSha},
+   ...(source==='NH'?{unadjusted:true}:{channel:'OFFICIAL_INBOX',provider:funds[asset].provider,sameDayObservation:j.sameDayObservation===true})};
+  const entry={contract,market,route:source==='NH'?'nh':'nav',authorityGeneration,retryMs:900000,costMs:w.costMs};
+  const rights={asset,source,classId,market,route:entry.route,from:dates[0],through:dates[dates.length-1],until,
+   retryMs:entry.retryMs,costMs:w.costMs,approvalRef:a.ref,policyRef:active.policyRef,
+   ...(source==='NH'?{contractSha:j.nhContractSha,unadjusted:true}:{provider:funds[asset].provider,channel:'OFFICIAL_INBOX',publicationEvidence:'EXACT_OFFICIAL_INBOX_ONLY',
+    sameDay:j.sameDayObservation===true||jobs.some(n=>n.kind==='NAV'&&n.code===asset&&n.from===n.to&&n.from===n.runDate&&
+     n.runDayStatus==='OPEN'&&n.sameDayObservation===true&&(windowIndex.get(c([n.from,n.runDate,n.handler,'NAV']))??[]).some(w=>w.navCodes?.includes(asset)))})};
+  const prior=authority.get(asset);
+  if(!prior)authority.set(asset,rights);
+  else{
+   const {costMs:pc,sameDay:ps,...p}=prior,{costMs:nc,sameDay:ns,...n}=rights;
+   // Multiple approved dates may differ in timing/cost; the authorized
+   // provider/class/route must remain identical. No union of new source rights.
+   ok(same(p,n),'SOURCE_RIGHTS');
+   authority.set(asset,{...prior,costMs:Math.max(pc,nc),...(source==='KOFIA'?{sameDay:ps||ns}:{})});
+  }
+  const spec={source,asset,classId,date,sourceDate:date,route:entry.route,contractSha:h(contract),calendarSha:h(cal),session:'OPEN',authorityGeneration,
+   firstDue:cal.publishAfter,retryMs:entry.retryMs,costMs:entry.costMs};
+  const job=source==='NH'?{kind:'CLOSE',date,codes:_independentDomesticCloseCodes734_(bundle,date),sessionSha:j.session.evidenceSha,nhContractSha:j.nhContractSha}:
+   {kind:'NAV',code:asset,from:date,to:date};
+  const jobSha=h(job),pin=all[root+'market_source_'+jobSha];
+  if(pin){
+   let r,ref;
+   try{ref=JSON.parse(pin);r=_readJointCashRecord734_(readEnv,legacy,ref,'market-source-result');
+    ok(r.jobSha===jobSha&&same(r.job,job),'RETAINED_JOB');
+    if(r.outcome==='SOURCE_ONLY'||r.result?.retained?.length){
+     const oldSpec={...spec,contractSha:source==='NH'?j.nhContractSha:h(['KOFIA_OFFICIAL_DISPLAY',asset,classId,j.navCalendarEvidenceSha]),
+      calendarSha:j.calendarEvidenceSha};
+     const replay=reader.read(oldSpec,{jobSha,receiptRef:ref,planRef:active.planRef,job:j});
+     const v={spec,calendar:cal,contract,...(source==='KOFIA'?{anchors:bundle.inputs.nav.data.filter(x=>x[1]===asset&&x[0]<date)}:{})};
+     const q=_c46NativeQuote734_({...env,hashBase64:s=>bytesHash(Utilities.base64Decode(s))},v,replay.bytes,replay.observedAt);
+     const p={date,asset,source,receiptRef:ref,jobSha,rawSha:q.rawSha,observedAt:q.observedAt,value:q.value};
+     retained.push(p);raws.set(c([date,asset]),{...p,base64:Utilities.base64Encode(replay.bytes)});
+    }else if(/DENIED|UNAVAILABLE/.test(r.outcome??'')){block.set(c([date,asset]),'RETAINED_UNVERIFIED');return;}
+   }catch(_){block.set(c([date,asset]),'RETAINED_UNVERIFIED');return;}
+  }
+  catalog.push(entry);
+ };
+ for(const date of dates){
+  const markets={},held=date<=ledger.asOf?holdings(ledger.data,date,ledger.asOf):master.map(r=>r[0]);
+  const assets=new Set(held);
+  for(const code of held){const row=master.find(r=>r[0]===code);ok(row,'DEMAND');if(row[4]==='USD')assets.add('USD');}
+  // Include all known assets for a future reviewed calendar. Holdings are
+  // determined afresh by the rolling calculator, not the calendar itself.
+  const dayJobs=jobsByRun.get(date)??[],open=dayJobs.filter(j=>j.kind==='CLOSE'&&j.runDayStatus==='OPEN'&&j.targetDate===date);
+  const close=dayJobs.filter(j=>j.kind==='CLOSE'&&j.runDayStatus==='CLOSED');
+  for(const asset of assets){
+   const market=assetMarkets[asset];ok(market,'ASSET_MARKET');
+   const candidates=market==='KRX'?open:funds[asset]?navByTarget.get(c([asset,date]))??[]:[];
+   const matches=candidates.flatMap(j=>(windowIndex.get(c([date,j.runDate,j.handler,market==='KRX'?'CLOSE':'NAV']))??[])
+    .filter(w=>market==='KRX'||w.navCodes?.includes(asset)).map(w=>({j,w}))).sort((x,y)=>x.w.earliest-y.w.earliest);
+   if(!matches.length){
+    const closed=market==='KRX'?close.length===1:funds[asset]&&dayJobs.some(j=>j.kind==='NAV'&&j.runDayStatus==='CLOSED')&&!candidates.length;
+    if(!markets[market])markets[market]={date,session:closed?'CLOSED':candidates.length?'OPEN':'UNVERIFIED'};
+    continue;
+   }
+   const {j,w}=matches[0];
+   if(w.costMs>=135000){markets[market]={date,session:'OPEN'};continue;}
+   ok(hex(j.calendarEvidenceSha)&&hex(w.jobSha)&&hex(w.obligationSha)&&
+    (market==='KRX'?j.session?.status==='OPEN'&&j.session.date===date&&j.session.verified===true&&j.nhUnadjustedReviewed===true&&hex(j.nhContractSha):hex(j.navCalendarEvidenceSha)),'CONTRACT_EVIDENCE');
+   const cal={date,sourceDate:date,session:'OPEN',publishAfter:w.earliest,
+    evidenceSha:market==='KRX'?j.calendarEvidenceSha:j.navCalendarEvidenceSha};
+   if(markets[market])ok(same(markets[market],cal),'MARKET_CONFLICT');else markets[market]=cal;
+   collect(asset,date,market,j,w,cal);
+  }
+  const exactClosed=dayJobs;
+  const closed=exactClosed.length>0&&exactClosed.every(j=>j.runDayStatus==='CLOSED')&&Object.values(markets).length>0&&Object.values(markets).every(m=>m.session==='CLOSED');
+  sessions.push({date,kind:closed?'CLOSED':'VALUATION',markets});
+ }
+ const rules={schema:'C46_CALENDAR_V1',from:dates[0],through:dates[dates.length-1],financeVersion:h([bundle.calculationVersion,referenceData.contentSha]),
+  masterSha:referenceData.contentSha,calendarEvidenceSha:h([active.planRef,active.activationRef,active.policyRef,active.plan.rollingApproval?.evidenceSha??null,jobs]),
+  allowAppend:true,allowClosedCutoff:true,assetMarkets,authority:[...authority.values()].sort((a,b)=>a.asset.localeCompare(b.asset)),catalog,sessions,retainedBlocks:[...block].map(([key,state])=>({key,state}))};
+ const stamp=h({epoch:cold.restored.head.epoch,ref:cold.restored.head.input});
+ const engine={identity:p=>_c45PlanIdentity734_(p,h),key:s=>h([s.asset,s.source,s.sourceDate,s.classId??null,s.contractSha,s.calendarSha])};
+ const days=_c46RollingDays734_(rules,bundle,stamp,from,engine,()=>null,env.hash).filter(d=>required.includes(d.plan.date));
+ for(const d of days){delete d.rolling;delete d.existing;d.retained=retained.filter(p=>p.date===d.plan.date);_c46NativeDemand734_(d,bundle,env.hash);}
+ const terms={schema:'C46_DERIVED_TERMS_V1',policy,financeCostMs,grants:[{...grant,refSha:h(grant)}],days,rolling:rules,
+  basis:{headSha:h(cold.restored.head),approvalRef:a.ref,planRef:active.planRef,activationRef:active.activationRef,
+   policyRef:active.policyRef,workSha:h(work),ledgerSha:ledger.contentSha,masterSha:referenceData.contentSha}};
+ _c46TransferDates734_(required,terms,env.hash);
+ return {terms,raws,executionAuthorized:false};
+}
+
+// Adopt only a new independently verified calendar under the exact same
+// approved standing source policy. The immutable release contains the rights
+// (asset/provider/class/route/date range/time/budget); calendar evidence is
+// a separate changing input. Never grant a new source from calendar rows.
+function _c46ApplyReviewedCalendar734_(base,current,active,now,hash){
+ const c=_confirmedInputCanonical_,h=x=>hash(c(x)),same=(a,b)=>c(a)===c(b),
+  day=_makeConfirmedCanonicalDayValidator_(),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+  ok=(x,k)=>{if(!x)throw Error('C46_CALENDAR_SUCCESSOR_'+k)};
+ ok(base?.schema==='C46_CALENDAR_V1'&&Array.isArray(base.authority)&&same(base.authority,current.authority)&&
+  base.from===current.from&&base.through===current.through&&base.masterSha===current.masterSha&&base.financeVersion===current.financeVersion&&
+  active?.eligible===true&&active.plan?.ownerReviewed===true&&active.plan.scope==='SOURCE_COLLECTION_ONLY'&&
+  active.expiresAt>now&&Array.isArray(active.plan.jobs)&&new Set(active.plan.jobs.map(c)).size===active.plan.jobs.length&&hex(active.planRef?.sha)&&hex(active.activationRef?.sha),'SCOPE');
+ const catalog=current.catalog.slice(),sessions=JSON.parse(c(current.sessions)),byDate=new Map(sessions.map(s=>[s.date,s]));
+ const nextDay=d=>new Date(Date.parse(d+'T00:00:00Z')+86400000).toISOString().slice(0,10);
+ const changes=[];
+ for(const right of base.authority){
+  ok(same(right.policyRef,active.policyRef),'POLICY');
+  if(now>=right.until)continue;
+  for(const j of active.plan.jobs){
+   const d=j.runDate,s=byDate.get(d),old=s?.markets?.[right.market];
+   if(!day(d)||d<right.from||d>right.through||s?.kind!=='VALUATION'||old?.session!=='UNVERIFIED'||
+    j.runDayStatus!=='CLOSED'||!hex(j.calendarEvidenceSha)||
+    (right.source==='NH'?j.kind!=='CLOSE'||active.plan.jobs.some(x=>x.kind==='CLOSE'&&x.targetDate===d&&x.runDayStatus==='OPEN'):
+     right.source==='KOFIA'?j.kind!=='NAV'||active.plan.jobs.some(x=>x.kind==='NAV'&&x.code===right.asset&&x.from===d&&x.to===d&&x.runDayStatus==='OPEN'):true))continue;
+   const cal={date:d,session:'CLOSED',evidenceSha:j.calendarEvidenceSha};s.markets[right.market]=cal;
+   changes.push({date:d,asset:right.asset,calendarSha:h(cal),state:'CLOSED'});
+  }
+  for(const j of active.plan.jobs){
+   const date=right.source==='NH'?j.targetDate:j.from;
+   if(!day(date)||date<right.from||date>right.through||!byDate.has(date)||!hex(j.calendarEvidenceSha))continue;
+   const session=byDate.get(date);
+   // An independently closed valuation date is not reopened as a correction.
+   if(session.kind==='CLOSED'||j.runDayStatus!=='OPEN'||current.retainedBlocks?.some(x=>x.key===c([date,right.asset])))continue;
+   if(catalog.some(x=>x.contract.asset===right.asset&&x.contract.validFrom<=date&&date<x.contract.validUntil))continue;
+   if(right.source==='NH'){
+    if(j.kind!=='CLOSE'||j.handler!=='runDailyPortfolioClose1900'||j.runDate!==date||j.session?.date!==date||
+      j.session?.status!=='OPEN'||j.session?.verified!==true||j.nhUnadjustedReviewed!==true||j.nhContractSha!==right.contractSha)continue;
+   }else if(right.source==='KOFIA'){
+    if(j.kind!=='NAV'||j.handler!=='runPortfolioMorningKrxBackfill0845'||j.code!==right.asset||j.to!==date||
+      !day(j.runDate)||j.runDate<date||!hex(j.navCalendarEvidenceSha)||j.runDate===date&&(!right.sameDay||j.sameDayObservation!==true))continue;
+   }else continue;
+   // A reviewed later collection date is not the valuation date. Its
+   // scheduled opportunity supplies earliest observation, not a value.
+   const earliest=Date.parse(j.runDate+(right.source==='NH'?'T19:00:00+09:00':'T08:45:00+09:00'));
+   if(!Number.isSafeInteger(earliest)||earliest>=Math.min(right.until,active.expiresAt))continue;
+   const old=session.markets[right.market];
+   if(!old||old.session==='CLOSED'||old.session==='CORRECTED')continue;
+   const cal={date,sourceDate:date,session:'OPEN',publishAfter:earliest,
+    evidenceSha:right.source==='NH'?j.calendarEvidenceSha:j.navCalendarEvidenceSha};
+   if(old?.session==='OPEN'&&Number.isSafeInteger(old.publishAfter)&&!same(old,cal))continue;
+   session.markets[right.market]=cal;
+   const contract={source:right.source,asset:right.asset,classId:right.classId,validFrom:date,validUntil:nextDay(date),until:Math.min(right.until,active.expiresAt),
+    sourceProof:{planRef:active.planRef,activationRef:active.activationRef,approvalRef:right.approvalRef,rightsSha:h(right),
+     calendarSha:j.calendarEvidenceSha,contractSha:right.source==='NH'?j.nhContractSha:j.navCalendarEvidenceSha},
+    ...(right.source==='NH'?{unadjusted:true}:{provider:right.provider,channel:right.channel,sameDayObservation:j.sameDayObservation===true})};
+   catalog.push({contract,market:right.market,route:right.route,authorityGeneration:h(right),retryMs:right.retryMs,costMs:right.costMs});
+   changes.push({date,asset:right.asset,calendarSha:h(cal),contractSha:h(contract)});
+  }
+ }
+ const rules={...current,catalog,sessions};
+ if(changes.length)rules.calendarEvidenceSha=h([current.calendarEvidenceSha,active.planRef,active.activationRef,changes]);
+ return {rules,changes};
+}
+
+// Exact existing private official mailbox, one metadata probe per asset and
+// one version-bracketed media read for all eligible dates when it changes.
+function _c46ReadOfficialPublications734_(env,legacy,right,targets,prior){
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),ok=(x,k)=>{if(!x)throw Error('C46_PUBLICATION_'+k)};
+ ok(right.source==='KOFIA'&&right.channel==='OFFICIAL_INBOX'&&right.publicationEvidence==='EXACT_OFFICIAL_INBOX_ONLY'&&['F00001','F00002'].includes(right.asset)&&
+  Array.isArray(targets)&&targets.length>0&&targets.length<=70&&env.now()<right.until,'SCOPE');
+ const key='confirmed_install_'+legacy.epoch+(right.asset==='F00002'?'_kofia_aq018_receipt_mailbox_id':'_kofia_nav_receipt_mailbox_id');
+ const id=env.get(key);if(!id)return {stamp:null,receipts:[]};ok(/^[A-Za-z0-9_-]{15,180}$/.test(id),'INBOX_ID');
+ const call=(path,bytes=false)=>{
+  const r=UrlFetchApp.fetch('https://www.googleapis.com'+path,{method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true});
+  ok(r.getResponseCode()===200,'INBOX_ACCESS');return bytes?r.getContent():JSON.parse(r.getContentText('UTF-8'));
+ };
+ const fields='id,name,mimeType,ownedByMe,shared,trashed,spaces,version,size,sha256Checksum',metadata=()=>call('/drive/v3/files/'+id+'?fields='+encodeURIComponent(fields));
+ const first=metadata(),name=right.asset==='F00002'?'Portfolio734-KOFIA-AQ018-Inbox-v1.json':'Portfolio734-KOFIA-NAV-Inbox-v1.json';
+ ok(first?.id===id&&first.name===name&&first.mimeType==='application/json'&&first.ownedByMe===true&&first.shared===false&&first.trashed===false&&
+  first.spaces?.includes('drive')&&/^\d{1,20}$/.test(first.version)&&/^\d{1,6}$/.test(first.size)&&Number(first.size)>0&&Number(first.size)<=300000&&
+  /^[a-f0-9]{64}$/.test(first.sha256Checksum),'INBOX_IDENTITY');
+ const stamp=h([id,first.version,first.sha256Checksum,targets]);if(stamp===prior)return {stamp,receipts:[],unchanged:true};
+ const hashBytes=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ let bytes,after,count=0;
+ const io={metadata:()=>count++===0?first:(after??(after=metadata())),media:()=>bytes??(bytes=call('/drive/v3/files/'+id+'?alt=media',true)),
+  hashBytes,decodeRaw:b=>Utilities.newBlob(b).getDataAsString('UTF-8'),encodeText:s=>Utilities.newBlob(s).getBytes()};
+ const receipts=targets.flatMap(date=>{const r=_readKofiaHanwhaDisclosureInbox734_(id,date,io,right.asset);return r?[{date,...r,mailboxSha:h(id),version:first.version}]:[];});
+ ok(env.get(key)===id,'INBOX_DRIFT');return {stamp,receipts};
+}
+
+// The public disclosure is the evidence of publication, not a synthetic
+// calendar guess. Existing exact parser must also verify the correct class,
+// the three prior actual NAV anchors, date and bytes. No value is committed.
+function _c46OfficialPublication734_(rules,right,r,bundle,env,persist,cfg,live){
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),ok=(x,k)=>{if(!x)throw Error('C46_PUBLICATION_'+k)},date=r.date;
+ ok(right.source==='KOFIA'&&right.channel==='OFFICIAL_INBOX'&&right.publicationEvidence==='EXACT_OFFICIAL_INBOX_ONLY'&&date>=right.from&&date<=right.through&&
+  env.now()<right.until&&live()&&bundle.inputs.nav.confirmed&&bundle.inputs.ledger.confirmed&&
+  h(bundle.inputs.nav.data)===bundle.inputs.nav.contentSha,'SCOPE');
+ const rawAt=Date.parse(JSON.parse(r.text).observedAt),today=new Date(env.now()+32400000).toISOString().slice(0,10);
+ const digest=b=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,b).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ ok(digest(r.bytes)===r.sha&&env.hash(r.text)===r.sha,'BYTES');
+ const q=_parseKofiaHanwhaDisclosure734_({code:right.asset,from:date,to:date,today,sameDayObservation:right.sameDay===true,closed:[]},bundle,{hash:env.hash},r.text,env.now());
+ ok(q.classId===right.classId&&q.provider===right.provider&&q.rows?.length===1&&q.rows[0].date===date&&q.rawSha===r.sha,'EXACT');
+ const body={schema:'C46_OFFICIAL_PUBLICATION_V1',authoritySha:h(right),asset:right.asset,date,rawSha:r.sha,observedAt:rawAt,
+  mailboxSha:r.mailboxSha,version:r.version,text:r.text},text=c({epoch:cfg.epoch,kind:'sourceReceipt',body});
+ const saved=persist.ensureLocal({kind:'sourceReceipt',sha:env.hash(text)},text);
+ ok(saved?.verified===true&&saved.text===text&&live(),'READBACK');
+ const cal={date,sourceDate:date,session:'PUBLISHED',publishAfter:rawAt,evidenceSha:saved.ref.sha};
+ const contract={source:'KOFIA',asset:right.asset,classId:right.classId,validFrom:date,
+  validUntil:new Date(Date.parse(date+'T00:00:00Z')+86400000).toISOString().slice(0,10),until:right.until,
+  provider:right.provider,channel:right.channel,sameDayObservation:right.sameDay===true,
+  sourceProof:{rightsSha:h(right),approvalRef:right.approvalRef,publicationRef:saved.ref}};
+ const entry={contract,market:right.market,route:right.route,authorityGeneration:h(right),retryMs:right.retryMs,costMs:right.costMs};
+ return {entry,cal,change:{date,asset:right.asset,calendarSha:h(cal),contractSha:h(contract),publicationRef:saved.ref}};
+}
+
+// Stored successor records are data, never expanded authorization. Recheck
+// the release rights on every compact read; no historical archive scan.
+function _c46VerifyCalendarScope734_(base,rules,hash){
+ const c=_confirmedInputCanonical_,h=x=>hash(c(x)),same=(a,b)=>c(a)===c(b),day=_makeConfirmedCanonicalDayValidator_(),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!base||!rules||!['authority','assetMarkets','retainedBlocks','from','through','masterSha','financeVersion','allowAppend','allowClosedCutoff']
+  .every(k=>same(base[k]??null,rules[k]??null))||!Array.isArray(rules.catalog)||!Array.isArray(rules.sessions)||
+  base.sessions.length!==rules.sessions.length||!hex(rules.calendarEvidenceSha)||
+  base.catalog.some(v=>!rules.catalog.some(x=>same(x,v))))return false;
+ const rights=new Map(base.authority.map(r=>[h(r),r]));
+ for(const s of rules.sessions){
+  const initial=base.sessions.find(x=>x.date===s.date);
+  if(!initial||initial.kind!==s.kind||Object.keys(s.markets).sort().join('|')!==Object.keys(initial.markets).sort().join('|'))return false;
+  for(const [key,market] of Object.entries(s.markets)){
+   const old=initial.markets[key];
+   if(same(market,old))continue;
+   if(initial.kind==='CLOSED'||old.session==='CLOSED'||old.session==='CORRECTED'||
+    !['OPEN','PUBLISHED','CLOSED'].includes(market.session)||market.date!==s.date||!hex(market.evidenceSha))return false;
+  }
+ }
+ const domains=new Set();
+ for(const v of rules.catalog){
+  const k=v.contract,key=c([k.asset,k.validFrom,k.validUntil]);if(domains.has(key))return false;domains.add(key);
+  if(base.catalog.some(x=>same(v,x)))continue;
+  const r=rights.get(k.sourceProof?.rightsSha);
+  if(!r||k.asset!==r.asset||k.source!==r.source||k.classId!==r.classId||v.market!==r.market||v.route!==r.route||
+   v.costMs!==r.costMs||v.retryMs!==r.retryMs||v.authorityGeneration!==h(r)||!day(k.validFrom)||!day(k.validUntil)||
+   k.validFrom<r.from||k.validFrom>r.through||k.validUntil!==new Date(Date.parse(k.validFrom+'T00:00:00Z')+86400000).toISOString().slice(0,10)||
+   !Number.isSafeInteger(k.until)||k.until>r.until||!same(k.sourceProof.approvalRef,r.approvalRef)||
+   (r.source==='NH'?k.unadjusted!==true||k.sourceProof.contractSha!==r.contractSha:
+    r.source==='KOFIA'?k.provider!==r.provider||k.channel!==r.channel||k.sameDayObservation===true&&!r.sameDay:true))return false;
+ }
+ return true;
+}

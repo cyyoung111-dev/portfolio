@@ -1,0 +1,54 @@
+// C3 candidate work-order and common time-budget planner.
+// Does not change any physical trigger, authority, financial or backup data.
+// Each task is one measured/bounded phase, not a whole daily pipeline.
+function _planC3Work734_(input){
+ const check=(v,k)=>{if(!v)throw Error('C3_WORK_'+k);};
+ const n=Number.isSafeInteger,lanes=['source','finance','primary','raw','display','audit'];
+ check(input&&n(input.now)&&n(input.hardEnd)&&n(input.safeTailMs)&&input.safeTailMs>=10000&&Array.isArray(input.tasks)&&input.tasks.length<=64,'INPUT');
+ const budget=Math.max(0,input.hardEnd-input.now-input.safeTailMs),known=new Set(),eligible=[];
+ for(const task of input.tasks){
+  check(task&&typeof task.id==='string'&&task.id&&!known.has(task.id)&&lanes.includes(task.lane)&&n(task.due)&&n(task.createdAt)&&n(task.costMs)&&task.costMs>0&&
+   n(task.scopeUntil)&&n(task.maxWaitMs)&&task.maxWaitMs>0&&typeof task.operation==='string'&&Array.isArray(task.dependencies)&&task.dependencies.every(x=>typeof x==='string'),'TASK');
+  known.add(task.id);
+  // Authority and technical readiness are independently supplied by the
+  // verified runtime. No task acquires authority from a planning result.
+  if(task.verifiedScope!==true||task.readiness!==true||task.due>input.now||task.scopeUntil<=input.now||
+   task.dependencies.some(x=>input.completed?.[x]!==true)||task.costMs>budget||task.costMs>=task.scopeUntil-input.now)continue;
+  if(task.lane==='finance'&&input.uncertainWriter===true&&task.operation!=='RECONCILE_ONLY')continue;
+  if(task.lane==='finance'&&task.operation==='NEW_WRITE'&&input.writerIdle!==true)continue;
+  eligible.push(task);
+ }
+ // Reconciliation is read-only and urgent; independent source collection or
+ // immutable earlier backup need not depend on the uncertain financial job.
+ const rank=t=>t.operation==='RECONCILE_ONLY'?0:t.lane==='finance'?1:t.lane==='source'?2:t.lane==='primary'?3:t.lane==='raw'?4:t.lane==='display'?5:6;
+ const debt=t=>{
+  const last=input.lastServedMs?.[t.lane];
+  const since=n(last)&&last<=input.now?Math.max(t.due,last):t.due;
+  return Math.max(0,input.now-since)/t.maxWaitMs;
+ };
+ const priority=(a,b)=>Number(b.operation==='RECONCILE_ONLY')-Number(a.operation==='RECONCILE_ONLY')||
+  Number(debt(b)>=1)-Number(debt(a)>=1)||(debt(a)>=1&&debt(b)>=1?debt(b)-debt(a):0)||rank(a)-rank(b)||a.createdAt-b.createdAt||a.due-b.due||a.id.localeCompare(b.id);
+ const ready=eligible.slice().sort(priority),chosen=[],used=new Set();let remaining=budget,elapsed=0;
+ function add(t){
+  if(used.has(t.id)||t.costMs>remaining||input.now+elapsed+t.costMs>=t.scopeUntil)return false;
+  chosen.push({id:t.id,lane:t.lane,operation:t.operation,costMs:t.costMs});used.add(t.id);remaining-=t.costMs;elapsed+=t.costMs;return true;
+ }
+ // Pick at most one expensive phase per lane initially. Finance gets priority
+ // if already ready; source prerequisites naturally enter if not ready.
+ // Older pending RAW/primary has a reserved opportunity instead of being
+ // repeatedly postponed by fixed source-first order. Remaining budget
+ // serves additional affordable due phases with age fairness.
+ let financeClaimed=false;
+ const laneOrder=lanes.filter(l=>ready.some(t=>t.lane===l)).sort((a,b)=>priority(ready.find(t=>t.lane===a),ready.find(t=>t.lane===b)));
+ for(const lane of laneOrder){
+  const candidates=ready.filter(t=>t.lane===lane).sort(priority);
+  for(const t of candidates){
+   if(add(t)){if(lane==='finance')financeClaimed=true;break;}
+  }
+ }
+ for(const t of ready.slice().sort((a,b)=>a.createdAt-b.createdAt||priority(a,b))){
+  if(t.lane==='finance'&&financeClaimed)continue;
+  if(add(t)&&t.lane==='finance')financeClaimed=true;
+ }
+ return {chosen,budgetMs:budget,proposedMs:budget-remaining,remainingMs:remaining,publicationAuthorized:false,writerOpen:false};
+}

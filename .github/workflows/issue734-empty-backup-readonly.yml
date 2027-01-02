@@ -22,7 +22,7 @@ jobs:
       - run: node scripts/empty-backup-9318-inventory.mjs --self-test
   inventory:
     needs: validate
-    if: github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && github.event_name != 'pull_request'
+    if: github.repository == 'cyyoung111-dev/portfolio' && github.ref == 'refs/heads/main' && github.run_attempt == 1 && github.event_name == 'workflow_dispatch'
     environment: portfolio-production-gas
     runs-on: ubuntu-latest
     timeout-minutes: 8

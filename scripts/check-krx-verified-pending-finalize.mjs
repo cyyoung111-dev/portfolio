@@ -58,8 +58,7 @@ await assert.rejects(()=>runVerifiedPendingCleanup({url,token,apply:true,
 assert.ok(forged.queue.size===3);
 assert.throws(()=>APPROVED_DATES.push('2026-09-15'),TypeError);
 assert.doesNotMatch(JSON.stringify(applied),/NEVER_PRINT_THIS_TOKEN/);
-// Deployment safety: workflow file changes after the initial rollout must NOT
-// silently re-apply. Verify the gate against an exact, reachable parent commit.
+// Retired first-install path: only explicit main manual recovery can apply.
 const workflow=(await import('node:fs')).readFileSync(
   '.github/workflows/krx-verified-pending-finalize.yml','utf8');
 // 2 complete previews: authentication + 3 date checks each (90 s);
@@ -67,15 +66,9 @@ const workflow=(await import('node:fs')).readFileSync(
 const timeoutMinutes=Number(workflow.match(/timeout-minutes: (\d+)/)?.[1]);
 assert.ok(timeoutMinutes*60 >= 2*4*90 + 3*120 + 180,
   'one-time queue cleanup must outlive all individual request budgets');
-assert.match(workflow,/fetch-depth: 2/);
-assert.match(workflow,/GIT_PREVIOUS_HEAD:/);
-assert.match(workflow,/REVIEWED_PARENT_SHA: d18070fa3c85ced8b3f10c7ea83e03d6b264d7f5/);
-assert.match(workflow,/GIT_PREVIOUS_HEAD.*REVIEWED_PARENT_SHA/);
-assert.match(workflow,/is_first=false/);
-assert.match(workflow,/git rev-parse HEAD\^/);
-assert.match(workflow,/git cat-file -e/);
-assert.match(workflow,/steps\.first_install\.outputs\.is_first == 'true'/);
-assert.match(workflow,/github\.event_name == 'workflow_dispatch' && inputs\.apply/);
-assert.doesNotMatch(workflow,/github\.event_name == 'push' && '1'/);
+assert.ok(workflow.includes("github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'"));
+assert.ok(workflow.includes('default: false'));
+assert.ok(workflow.includes("github.event_name == 'workflow_dispatch' && inputs.apply && '1' || '0'"));
+assert.doesNotMatch(workflow,/github\.event\.workflow_run|APPROVED_PARENT|REVIEWED_PARENT_SHA|steps\.first|^  (push|schedule|workflow_run):/m);
 
 console.log('KRX verified pending finalization: exact 3 dates, dry-run gate, idempotence, invalid response PASS');

@@ -1,12 +1,9 @@
 // 9.321 candidate evidence only. No change to the publisher, triggers or write gates.
 import {pathToFileURL} from 'node:url';
-import {inspect1551Project} from './gas-1551-release-preflight-readonly.mjs';
-import {fetchGoogleAuditToken} from './audit-published-gas-gate-readonly.mjs';
 import {deploymentIdFromWebAppUrl} from './deploy-gas.mjs';
 import {validateWebAppUrl} from './diagnose-krx-operational.mjs';
-import {runBackfillStatus} from './diagnose-backfill-status.mjs';
 import {classifyReleaseAutomationStatus} from './issue734-gas9295-release-readonly.mjs';
-import {assertReleaseVersionGateAfterHash,readReleaseVersionGate,verifyGas9298ReleaseReadOnly} from './gas9298-release-readonly.mjs';
+import {assertReleaseVersionGateAfterHash} from './gas9298-release-readonly.mjs';
 
 const VERSION='9.321', LIVE='9.319';
 const SOURCE='abe5d9968bc20f359eebf03b238befad0e22dd0f';
@@ -186,27 +183,6 @@ export async function assess9321ReadOnly({readMetadata,readRuntime,readStatus,re
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- try {
-  assert9321Dispatch(process.env);
-  const {url,deploymentId}=resolve9321Endpoint({url:process.env.GAS_WEB_APP_URL,
-   deploymentId:process.env.GAS_DEPLOYMENT_ID});
-  const fetchImpl=bind9321RuntimeRead({url,deploymentId});
-  const token=process.env.GAS_ACCESS_TOKEN;
-  if(typeof token!=='string'||token.length<12)throw Error('GAS9321_AUTH_MISSING');
-  const accessToken=await fetchGoogleAuditToken({clasprc:process.env.CLASPRC_JSON});
-  const readMetadata=()=>inspect1551Project({scriptId:process.env.GAS_SCRIPT_ID,deploymentId,
-   serverName:process.env.GAS_SERVER_FILE_NAME,accessToken});
-  // The existing 9.320 pre-mode verifies its predecessor, exactly 9.319.
-  // This reuses only that production baseline proof, not any 9.320 candidate permission.
-  const readRuntime=({reportBlockedAutomation})=>verifyGas9298ReleaseReadOnly({url,token,fetchImpl,mode:'pre',candidateVersion:'9.320',reportBlockedAutomation,detailedAutomationBlockers:true,
-   delay:async()=>{throw Error('GAS9321_NO_READ_RETRY');}});
-  const out=await assess9321ReadOnly({readMetadata,readRuntime,
-   readStatus:()=>runBackfillStatus({url,token,fetchImpl}),readGate:()=>readReleaseVersionGate({url,token,fetchImpl})});
-  console.log(JSON.stringify(out));
-  if(out.status!=='EVIDENCE_VERIFIED')process.exitCode=2;
- }catch(e) {
-  console.log(JSON.stringify(denied(e?.message==='GAS9321_ENDPOINT_UNVERIFIED'?
-   'OPERATING_ENDPOINT_UNVERIFIED':'READ_ONLY_ENTRY_UNVERIFIED')));
-  process.exitCode=2;
- }
+ console.error('RETIRED_LEGACY_RELEASE_PREFLIGHT');
+ process.exitCode=2;
 }

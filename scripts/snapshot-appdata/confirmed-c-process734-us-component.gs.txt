@@ -1,0 +1,87 @@
+// Read-only exact US coverage for a C preview. Never publishes, changes
+// ledger or advances a historical snapshot. All source observations are
+// independently replayed from the original standalone pinned US RAW.
+function _prepareConfirmedC734UsComponent_(cfg,prior,req,policy,review,store,hash,now){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const safe=(outcome,extra={})=>({outcome,...extra,financialWrite:false,publicationAuthorized:false,eodVerified:false});
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||!day(req?.date)||typeof hash!=='function'||typeof now!=='function'||
+    typeof store?.probeBatch!=='function'||policy?.sha!==req.policySha||hash(c(policy.body))!==policy.sha||
+    policy.body.ownerReviewed!==true||policy.body.active!==true||policy.body.expiresAt<=now())return safe('US_POLICY_HELD');
+ const verified=_confirmedInputManifest_(prior,hash),source=verified.source;
+ if(!same(source,req.expectedSource))return safe('US_SOURCE_DRIFT');
+ const holdings=_makeConfirmedFinancialCalculator_('HOLDINGS_ONLY734')({date:req.date,calculationVersion:prior.calculationVersion,
+  ledgerAsOf:prior.inputs.ledger.asOf,ledger:prior.inputs.ledger.data,codeRows:prior.inputs.referenceData.data.codeRows});
+ const codes=holdings.positions.map(x=>x.code),old=prior.inputs.closingPrices;
+ if(!codes.length)return safe('US_NO_HELD_POSITIONS',{source,valuationDate:req.date,heldCount:0});
+ const matches=(policy.body.required?.[req.date]||[]).filter(s=>s.lane==='US'),plan=matches[0];
+ if(matches.length!==1||!day(plan.date)||plan.date>req.date||plan.provider!=='NH_REGULAR_CLOSE'||!hex(plan.planSha)||
+    review?.scope!=='C734_US_SOURCE_SHADOW_ONLY'||review.ownerReviewed!==true||review.policySha!==req.policySha||
+    review.planSha!==plan.planSha||!Array.isArray(review.specs)||review.specs.length!==codes.length||
+    !same(review.specs.map(s=>s.code).sort(),codes)||review.specs.some(s=>s.date!==plan.date||s.session?.date!==plan.date))
+  return safe('US_EXACT_PLAN_HELD',{heldCount:codes.length});
+ // No backward component date advance or evidence from a future US close.
+ if(old.marketDates.US&&old.marketDates.US>plan.date)return safe('US_HISTORICAL_REVIEW_REQUIRED');
+ // A valid exact row does not authorize a later unreviewed row that the
+ // historical calculator might otherwise choose.
+ if(old.data.some(r=>codes.includes(r[1])&&r[0]>plan.date&&r[0]<=req.date))
+  return safe('US_FUTURE_ROW_HELD');
+ const r=store.probeBatch(review.specs,req,review);
+ if(r.outcome!=='US_BATCH_REPLAY_VERIFIED')return safe(r.outcome,{heldCount:codes.length,missing:r.missing||[]});
+ if(r.financialWrite!==false||r.publicationAuthorized!==false||!same(r.currentSource,source)||r.planSha!==plan.planSha||
+    r.valuationDate!==req.date||!Array.isArray(r.proofs)||!same(r.proofs.map(x=>x.code).sort(),codes)||typeof r.recheck!=='function'||
+    !r.recheck())return safe('US_PROOF_DRIFT');
+ const proofBy=new Map(r.proofs.map(x=>[x.code,x])),data=JSON.parse(c(old.data)),added=[];
+ let effectiveFrom=null;
+ for(const h of holdings.positions){
+  const p=proofBy.get(h.code);
+  if(p.date!==plan.date||![p.rawSha,p.receiptSha,p.bindingSha,p.sourceJobSha].every(hex)||!Number.isFinite(p.price)||p.price<=0||
+     !Number.isSafeInteger(p.sessionCloseAt)||!Number.isSafeInteger(p.observedAt)||p.sessionCloseAt>p.observedAt||p.observedAt>now())
+   return safe('US_PROOF_HELD');
+  // US close can be known only after its actual session ending in KST,
+  // not simply on the US calendar date. Do not back-fill earlier KST
+  // valuations using a price that did not exist then.
+  const knownStamp=new Date(p.sessionCloseAt+32400000).toISOString().slice(0,19).replace('T',' '),knownKst=knownStamp.slice(0,10);
+  if(knownKst>req.date)return safe('US_SESSION_NOT_COMPLETE');
+  if(Date.parse(knownKst+'T00:00:00Z')-Date.parse(plan.date+'T00:00:00Z')!==86400000)return safe('US_EFFECTIVE_DATE_HELD');
+  if(effectiveFrom===null||knownKst>effectiveFrom)effectiveFrom=knownKst;
+  const priorRows=data.filter(x=>x[0]===plan.date&&x[1]===h.code);
+  if(priorRows.length>1||priorRows.length===1&&(priorRows[0][3]!==p.price||!['NH_CLOSE','NH_US_CLOSE734'].includes(priorRows[0][5])||priorRows[0][5]==='NH_US_CLOSE734'&&priorRows[0][4]!==knownStamp))
+   return safe('US_ROW_CORRECTION_REQUIRED',{code:h.code});
+  if(!priorRows.length){const row=[plan.date,h.code,h.name,p.price,knownStamp,'NH_US_CLOSE734'];data.push(row);added.push(row);}
+ }
+ if(!r.recheck())return safe('US_PROOF_DRIFT');
+ const proofSha=hash(c({source,valuationDate:req.date,planSha:plan.planSha,requiredDate:plan.date,holdings:holdings.positions,proofs:r.proofs,dataSha:hash(c(data))}));
+ return safe('US_COMPONENT_VERIFIED_SHADOW',{source,valuationDate:req.date,requiredDate:plan.date,heldCount:codes.length,
+  effectiveFrom,added,data,proofs:r.proofs,proofSha,planSha:plan.planSha,ledgerAsOf:holdings.ledgerAsOf,recheck:r.recheck});
+}
+
+// Invocation-local bridge: the US queue uses the full held-population
+// witness, and the preview consumes the same independently replayed group
+// while its exact pointers are still current. No synthetic raw object or
+// persistent duplicate group receipt is issued.
+function _makeConfirmedC734UsInvocation_(cfg,prior,req,policy,review,store,hash,now){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),frozen=JSON.parse(c(prior));
+ const safe=(outcome,extra={})=>({outcome,...extra,financialWrite:false,publicationAuthorized:false,providerCallAuthorized:false});
+ let cached=null;
+ function readUs(input,request,policyRead){
+  if(!same(request,req)||!same(policyRead,policy)||!same(_confirmedInputManifest_(input,hash).source,req.expectedSource))
+   return safe('US_SOURCE_DRIFT');
+  if(cached&&cached.recheck()===true)return cached;
+  const u=_prepareConfirmedC734UsComponent_(cfg,frozen,req,policy,review,store,hash,now);
+  if(u.outcome==='US_COMPONENT_VERIFIED_SHADOW')cached=u;
+  return u;
+ }
+ function reuseExisting(job,source){
+  if(job?.lane!=='US'||!same(source,req.expectedSource))return safe('US_SOURCE_DRIFT');
+  const u=readUs(frozen,req,policy);
+  if(u.outcome!=='US_COMPONENT_VERIFIED_SHADOW')return safe(u.outcome);
+  if(u.requiredDate!==job.date||u.planSha!==job.planSha||job.provider!=='NH_REGULAR_CLOSE')return safe('US_PLAN_DRIFT');
+  const ordered=u.proofs.slice().sort((a,b)=>a.code.localeCompare(b.code)),digest=v=>hash(c(v));
+  return safe('EXISTING_REPLAY_VERIFIED',{
+   proofKind:'CANDIDATE_US_GROUP_WITNESS',sourceJobSha:digest(['US_HELD_GROUP',u.requiredDate,ordered.map(x=>x.sourceJobSha)]),
+   receiptSha:digest(ordered.map(x=>x.receiptSha)),rawSha:digest(ordered.map(x=>x.rawSha)),
+   replaySha:u.proofSha,proofSha:u.proofSha,source:u.source,observedAt:Math.max(...ordered.map(x=>x.observedAt)),recheck:u.recheck});
+ }
+ return Object.freeze({readUs,reuseExisting});
+}

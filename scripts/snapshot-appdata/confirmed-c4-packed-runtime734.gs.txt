@@ -1,0 +1,299 @@
+// C4 candidate: one independent monthly store + coordinator.
+// This new protocol has no GAS, provider, trigger, or public/financial Writer binding.
+// A verified migration/operation adapter is required. All public results are CANDIDATE.
+// Design invariant: no ordinary operation enumerates prior months or full backup history.
+// C4 PACKED comparison: one bounded active-month financial pack per changed
+// generation; keep RAW and the lightweight device view physically separate.
+function _makeC4PackedRuntime734_(io,cfg){
+ const c=_confirmedInputCanonical_,fail=k=>{throw Error('C4_RUNTIME_'+k);},ok=(b,k)=>{if(!b)fail(k);};
+ const copy=x=>JSON.parse(JSON.stringify(x)),same=(a,b)=>c(a)===c(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const month=x=>typeof x==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x);
+ const day=_makeConfirmedCanonicalDayValidator_(),end=d=>new Date(Date.parse(d+'T00:00:00Z')+86400000).toISOString().slice(0,7)!==d.slice(0,7);
+ const kinds=['ledger','nav','fundUnits','closingPrices','fx','referenceData'];
+ const funcs=['hash','readHead','readLocal','ensureLocal','verifyWork','verifyInput','readHistoricalNavGroups','commitHead','nextBackup','verifyExternalBatch','ensureExternal','readExternal','commitBackup','verifyRestoreManifest','now'];
+ ok(cfg&&typeof cfg.epoch==='string'&&cfg.epoch&&funcs.every(k=>typeof io[k]==='function'),'PORT');
+ const ref=(kind,body)=>({kind,sha:io.hash(c({epoch:cfg.epoch,kind,body}))});
+ const logicalSame=(a,b)=>a&&b&&a.kind===b.kind&&a.sha===b.sha;
+ const validRef=r=>r&&typeof r.kind==='string'&&hex(r.sha)&&(cfg.requirePhysicalIds!==true||typeof r.id==='string'&&r.id.length>=1);
+ const encode=(kind,body)=>c({epoch:cfg.epoch,kind,body});
+ function read(r,external=false){
+  ok(validRef(r),'REF');const text=(external?io.readExternal:io.readLocal)(r);
+  ok(typeof text==='string'&&io.hash(text)===r.sha,'READBACK');
+  const x=JSON.parse(text);ok(x.epoch===cfg.epoch&&x.kind===r.kind&&c(x)===text,'ENVELOPE');return x.body;
+ }
+ function put(kind,body){
+  const text=encode(kind,body),r={kind,sha:io.hash(text)},result=io.ensureLocal(r,text);
+  ok(result&&result.verified===true&&validRef(result.ref)&&logicalSame(result.ref,r)&&result.text===text,'PUT_READBACK');return result.ref;
+ }
+ const nextMonth=d=>new Date(Date.parse(d+'T00:00:00Z')+86400000).toISOString().slice(0,7);
+ function verifyManifest(m,deep=false){
+  ok(m&&m.schema==='C4_PACKED_COMMIT_V1'&&month(m.month)&&day(m.date)&&m.date.slice(0,7)===m.month&&hex(m.workSha)&&
+    (m.previous===null||validRef(m.previous))&&(m.priorMonth===null||validRef(m.priorMonth))&&
+    (m.opening===null||validRef(m.opening))&&(m.nextOpening===null||validRef(m.nextOpening))&&
+    validRef(m.master)&&m.master.kind==='referenceData'&&validRef(m.display)&&m.display.kind==='display'&&
+    m.period&&m.resultData?.candidate===true&&Array.isArray(m.resultData.rows)&&
+    kinds.every(k=>m.contentIds?.[k]?.kind===k&&hex(m.contentIds[k].sha)&&day(m.coverage?.[k]?.asOf)&&m.coverage[k].asOf>=m.date)&&
+    kinds.filter(k=>k!=='referenceData').every(k=>m.period[k]&&(!deep||logicalSame(ref(k,m.period[k]),m.contentIds[k])))&&
+    logicalSame(m.master,m.contentIds.referenceData)&&typeof m.published==='boolean'&&typeof m.sealed==='boolean'&&
+    Array.isArray(m.navGroupRefs)&&m.navGroupRefs.length<=32&&m.navGroupRefs.every(r=>validRef(r)&&r.kind==='navGroup')&&
+    Array.isArray(m.sourceRefs)&&m.sourceRefs.length<=512&&m.sourceRefs.every(validRef)&&
+    (m.inputProofRef===undefined||(validRef(m.inputProofRef)&&m.inputProofRef.kind==='sourceReceipt'&&m.sourceRefs.some(r=>same(r,m.inputProofRef)))),'MANIFEST');
+  return m;
+ }
+ function apply(req,sameRun=false){
+  if(!sameRun)io.beginInvocation?.();
+  // verifyWork authenticates exact scope, source receipts, calendar obligations,
+  // complete date-specific dependency set, and no duplicate logical event IDs.
+  // It must not fetch a provider or create authority. A missing result is a WAIT.
+  const w=io.verifyWork(req,io.now());
+  if(!w||w.status==='WAIT')return {status:'WAIT',candidate:true};
+  if(w.status==='REPLAY')return {status:'REPLAY_REQUIRED',from:w.from,candidate:true};
+  ok(w.status==='READY'&&w.scope==='C4_ISOLATED734'&&day(w.date)&&hex(w.workSha)&&w.verified===true&&
+    w.changes&&typeof w.changes==='object'&&Object.keys(w.changes).every(k=>kinds.includes(k))&&
+    Array.isArray(w.sourceRefs)&&w.sourceRefs.length<=512&&w.sourceRefs.every(validRef),'WORK');
+  const h=io.readHead(),p=h?verifyManifest(io.expand?io.expand(h):_c41Expand734_(read(h),r=>read(r)),true):null;
+  // A repeated identical accepted work receipt is an idempotent no-op.
+  if(p&&p.workSha===w.workSha&&p.date===w.date)return {status:'NO_CHANGE',head:h,candidate:true};
+  ok(same(w.base??null,h??null),'STALE_PLAN');
+  if(p&&w.date<p.date)return {status:'REPLAY_REQUIRED',from:w.date,candidate:true};
+  const m=w.date.slice(0,7),roll=p&&p.month!==m;
+  if(roll&&(!p.nextOpening||!end(p.date)||nextMonth(p.date)!==m))
+   return {status:'SEAL_REQUIRED',candidate:true};
+  if(!p)ok(w.migration===true,'MIGRATION_REQUIRED');
+  if(p&&w.migration===true)fail('MIGRATION_ALREADY_COMMITTED');
+  const opening=roll?p.nextOpening:(p?p.opening:w.opening??null);
+  const priorMonth=roll?h:(p?p.priorMonth:null),contentIds={},coverage={};
+  const all=Object.create(null);let master=null;
+  const seal=w.seal===true,published=w.publish!==false;
+  if(seal&&!end(w.date))fail('SEAL_DATE');
+  if(p&&!roll&&p.sealed&&!seal)fail('SEALED_REPLAY_REQUIRED');
+  for(const k of kinds){
+   const changed=Object.prototype.hasOwnProperty.call(w.changes,k);
+   if(changed){
+    const x=io.verifyInput(k,w.changes[k],w);
+    ok(x&&x.verified===true&&x.kind===k&&x.component&&day(x.component.asOf)&&x.component.asOf>=w.date,'INPUT_PROOF');
+    // Coverage metadata belongs to the commit, not the content blob.
+    // A new official as-of day over unchanged bytes must not create a new copy.
+    const content={schema:x.component.schema,data:x.component.data};
+    coverage[k]={asOf:x.component.asOf};
+    contentIds[k]=ref(k,content);all[k]=content;
+    if(k==='referenceData'&&p&&logicalSame(contentIds[k],p.master))master=p.master;
+   }else{
+    if(!p||(roll&&k!=='referenceData'))fail('MISSING_PERIOD_COMPONENT');
+    contentIds[k]=p.contentIds[k];coverage[k]=p.coverage[k];
+    ok(coverage[k].asOf>=w.date,'COVERAGE_REQUIRED');
+    if(k==='referenceData')master=p.master;
+    else all[k]=p.period[k];
+   }
+  }
+  // Authorization renewal is not a data change. Same exact data refs, verified
+  // source refs, evaluation date and seal/publish semantics are a true no-op.
+  if(p&&p.date===w.date&&same(p.contentIds,contentIds)&&same(p.coverage,coverage)&&same(p.sourceRefs,w.sourceRefs)&&
+     p.sealed===seal&&p.published===published)return {status:'NO_CHANGE',head:h,candidate:true};
+  if(!all.referenceData)all.referenceData=read(master);
+  if(master)ok(logicalSame(master,ref('referenceData',all.referenceData)),'MASTER_CONTENT');
+  const openingState=opening?read(opening):null;
+  const navKeys=openingState?[...new Map(all.nav.data.filter(r=>r[4]<m+'-01').map(r=>[JSON.stringify([r[1],r[4]]),{code:r[1],sourceDate:r[4]}])).values()]:[];
+  ok(navKeys.length<=32,'NAV_GROUP_BUDGET');
+  const lookup=navKeys.length?io.readHistoricalNavGroups(navKeys,opening):{verified:true,refs:[]};
+  if(!lookup||lookup.verified!==true)return {status:'WAIT',reason:'HISTORICAL_NAV_GROUP',candidate:true};
+  ok(Array.isArray(lookup.refs)&&lookup.refs.length===navKeys.length&&lookup.refs.every(r=>validRef(r)&&r.kind==='navGroup'),'NAV_GROUP_PROOF');
+  const navGroups=lookup.refs.map(r=>read(r));
+  // Historical edits are ordinary replay obligations. No financial pointer is
+  // advanced merely because a provider accepted old data.
+  if(!master)master=put('referenceData',all.referenceData);
+  const inputData=Object.fromEntries(kinds.map(k=>[k,all[k].data]));
+  const componentMeta=Object.fromEntries(kinds.map(k=>[k,{schema:all[k].schema,confirmed:true,asOf:coverage[k].asOf}]));
+  const calc=_makeC4CheckpointCalculator734_('C4_MONTH734');
+  const result=calc({date:w.date,kind:'DAILY_CLOSE',calculationVersion:'gas-history-source-954fd4ae-r2',
+    manifest:{components:componentMeta},inputs:inputData,includeAttribution:true,c4Month:m,c4Opening:openingState,
+    c4Genesis:!openingState&&w.migration===true||!openingState&&p?.opening===null&&p?.month===m,c4Seal:seal,c4NavGroups:navGroups});
+  ok(result.candidate==='C4_MONTH734'&&result.confirmed===false,'PRODUCTION_PROHIBITED');
+  const account=_c4AccountProjection734_(openingState?.accountProjection??null,inputData.ledger,inputData.referenceData.codeRows,result.rows,w.date);
+  if(seal)result.opening.accountProjection=account.state;
+  const nextOpening=seal?put('opening',result.opening):null;
+  const resultData=w.basisSha&&!published?{candidate:true,cutoffOnly:true,rows:[]}: {date:w.date,rows:result.rows,attribution:result.attribution,candidate:true};
+  const previousDisplay=p?read(p.display):null;
+  const displayBody=!published&&p?previousDisplay:_makeC4CompactDisplay734_({date:w.date,month:m,rows:result.rows,
+   attribution:result.attribution,account:account.projection,previous:previousDisplay});
+  let monthProjectionSha=null,monthProjectionStorage=null,compactProjection=null;
+  if(w.basisSha&&published){
+   displayBody.sourceDates=w.sourceDates;
+   displayBody.valuationScope='CANDIDATE_COST_BASIS';
+   const monthProjection=_c42MonthProjection734_(inputData.ledger,w.date);
+   // Bounded projection in the existing immutable display; no new object.
+   // LATEST does not transmit these drilldown rows. Large months retain the
+   // exact old read path rather than risking the storage object limit.
+   const encoded=c(monthProjection);
+   if(encoded.length<=80000){
+    monthProjectionSha=io.hash(encoded);
+    // Common small months use the existing bounded CAS read projection, with
+    // only its digest in the immutable commit. No repeated trade bytes in
+    // daily display/backup. Large months use display or the exact old path.
+    if(typeof io.bytes==='function'&&io.bytes(encoded)<=1800){compactProjection=monthProjection;monthProjectionStorage='CONTROL';}
+    else{displayBody.monthProjection=monthProjection;monthProjectionStorage='DISPLAY';}
+   }
+  }
+  const display=!published&&p?p.display:put('display',displayBody);
+
+  const period=Object.fromEntries(kinds.filter(k=>k!=='referenceData').map(k=>[k,all[k]]));
+  const manifest={...(w.basisSha?{basisSha:w.basisSha}:{}),schema:'C4_PACKED_COMMIT_V1',month:m,date:w.date,workSha:w.workSha,previous:h??null,priorMonth,
+    opening,nextOpening,master,period,contentIds,coverage,resultData,display,sourceRefs:w.sourceRefs,published,sealed:seal,navGroupRefs:lookup.refs};
+  if(w.basisSha){
+   manifest.ledgerCutoff=w.date;
+   manifest.lastValuationDate=published?w.date:previousDisplay.date;
+   manifest.ledgerRoot=w.ledgerRoot;manifest.identity=w.identity;
+   if(w.inputProofRef){
+    ok(validRef(w.inputProofRef)&&w.inputProofRef.kind==='sourceReceipt'&&w.sourceRefs.some(r=>same(r,w.inputProofRef)),'INPUT_PROOF');
+    manifest.inputProofRef=w.inputProofRef;
+   }
+   manifest.sourceDates=w.sourceDates;
+   if(monthProjectionSha){manifest.monthProjectionSha=monthProjectionSha;manifest.monthProjectionStorage=monthProjectionStorage;}
+   if(p&&!roll&&w.date>p.date&&(p.deltaDepth||0)<6&&!seal){
+    manifest.deltaDepth=(p.deltaDepth||0)+1;
+    for(const [k,x] of Object.entries(period)){
+     const base=p.period[k].data;
+     ok(same(x.data.slice(0,base.length),base),'DELTA_PREFIX');
+     period[k]={schema:x.schema,data:x.data.slice(base.length)};
+    }
+   }
+  }
+  const head=put('monthCommit',manifest);
+  // Single CAS is the only mutable logical commit. The adapter must atomically
+  // persist the backup obligation (or derive it from the committed chain).
+  // Lost response is reconciled by reading the exact head, never a second write.
+  let acknowledged=false;
+  try{acknowledged=io.commitHead(h??null,head,{backup:head,workSha:w.workSha,verifiedScope:w.scope,...(compactProjection?{monthProjection:compactProjection}:{})})===true;}catch(_){}
+  if(!same(io.readHead(),head))return {status:'COMMIT_HELD',candidate:true};
+  return {status:acknowledged?'COMMITTED':'RECONCILED',head,candidate:true};
+ }
+ function refs(m){return [m.opening,m.nextOpening,m.master,m.display,...m.sourceRefs,...m.navGroupRefs].filter(Boolean);}
+ function backupStep(limit=8,sameRun=false,budget=null){
+  const allow=()=>!budget||typeof budget.allow==='function'&&budget.allow()===true;
+  const deferred=()=>({status:'RESUME',reason:'TIME_BUDGET',candidate:true});
+  if(!allow())return deferred();
+  if(!sameRun)io.beginInvocation?.();
+  ok(Number.isSafeInteger(limit)&&limit>0&&limit<=16,'BACKUP_BUDGET');
+  // Durable queue returns the next unbacked commit and the bounded cursor.
+  const job=io.nextBackup(budget);if(!job)return {status:'IDLE',candidate:true};if(job.preparing===true)return {status:'RESUME',reason:'BACKUP_DISCOVERY',candidate:true};
+  ok(validRef(job.head)&&Number.isSafeInteger(job.cursor)&&job.cursor>=0,'BACKUP_JOB');
+  if(!allow())return deferred();
+  const m=verifyManifest(read(job.head));
+  const items=[...new Map([...refs(m),job.head].map(r=>[r.sha,r])).values()];
+  if(!allow())return deferred();
+  const following=io.window?io.following():[];
+  if(io.window&&(job.cursor||items.length>limit||following.length)){
+   const group=(head,x)=>({head,previous:x.previous,month:x.month,members:[...new Set([...refs(x),head].map(r=>r.sha))]});
+   const groups=[group(job.head,m)],index=new Map(items.map(r=>[r.sha,r]));
+   for(const head of following){
+    if(index.size>=48)break;
+    if(!allow())return deferred();
+    const next=verifyManifest(read(head)),added=[...refs(next),head];
+    const candidate=new Map(index);
+    for(const r of added){
+     if(candidate.has(r.sha))ok(same(candidate.get(r.sha),r),'PHYSICAL_SCOPE');
+     candidate.set(r.sha,r);
+    }
+    if(candidate.size>48)break;
+    groups.push(group(head,next));for(const r of added)index.set(r.sha,r);
+   }
+   if(groups.length>1||items.length>limit||job.cursor)return allow()?io.window(job,groups,[...index.values()],limit,budget):deferred();
+  }
+  ok(job.cursor<=items.length,'BACKUP_CURSOR');
+  const batch=items.slice(job.cursor,job.cursor+limit);
+  // Stable proofs are bound independently to exact scope, immutable ref, hash
+  // and external version. Batch version drift is not treated as success.
+  if(!allow())return deferred();
+  const verified=io.verifyExternalBatch(batch);
+  ok(Array.isArray(verified)&&verified.every(x=>batch.some(r=>same(r,x)))&&new Set(verified.map(r=>r.sha)).size===verified.length,'EXTERNAL_PROOF');
+  const pending=[];for(const ref of batch.filter(r=>!verified.some(x=>same(x,r)))){
+   if(!allow())return deferred();pending.push({ref,text:encode(ref.kind,read(ref))});
+  }
+  if(!allow())return deferred();
+  let saved;try{saved=io.ensureExternalBatch?io.ensureExternalBatch(pending,allow):[];}catch(e){if(budget&&e?.message==='C4_STORAGE_WRITE_SCOPE'&&!allow())return deferred();throw e;}
+  if(!io.ensureExternalBatch)for(const x of pending){if(!allow())return deferred();saved.push(io.ensureExternal(x.ref,x.text));}
+  ok(Array.isArray(saved)&&saved.length===pending.length&&saved.every((v,i)=>v?.verified===true&&same(v.ref,pending[i].ref)&&v.text===pending[i].text),'EXTERNAL_WRITE');
+  const reused=verified.length,written=saved.length;
+  const next=job.cursor+batch.length,done=next===items.length;
+  // Independent predecessor closure is required, not inferred from successful
+  // copying of only the current refs. Adapter verifies old archive lineage.
+  if(done){
+   if(!allow())return deferred();
+   const closure=io.verifyRestoreManifest(job.head,m,items,budget);
+   if(closure?.status==='DEFERRED')return deferred();
+   if(closure?.status==='REVALIDATE'){
+    if(!allow())return deferred();
+    ok(typeof io.resetBackup==='function'&&io.resetBackup(job)===true,'BACKUP_CURSOR_HELD');
+    return {status:'RESUME',reason:'BACKUP_REVALIDATION',candidate:true};
+   }
+   ok(closure===true,'RESTORE_CLOSURE');
+  }
+  if(!allow())return deferred();
+  ok(io.commitBackup(job,next,done)===true,'BACKUP_CURSOR_HELD');
+  return {status:done?'BACKED_UP':'RESUME',reused,written,candidate:true};
+ }
+ function restore(head,sameRun=false){
+  if(!sameRun)io.beginInvocation?.();
+  // Read-only restore only. One period plus predecessor checkpoint; historical
+  // priorMonth and previous links remain traversable independently when requested.
+  const m=verifyManifest(_c41Expand734_(read(head,true),r=>read(r,true)),true);
+  // A selected restore proves the immediate causal edge and month opening
+  // from the external namespace itself. It does not enumerate older history.
+  if(m.previous){
+   const previous=verifyManifest(read(m.previous,true));
+   ok(previous.date<=m.date,'RESTORE_LINEAGE');
+   if(previous.month===m.month)ok(same(m.opening,previous.opening)&&same(m.priorMonth,previous.priorMonth),'RESTORE_LINEAGE');
+   else ok(end(previous.date)&&nextMonth(previous.date)===m.month&&same(m.opening,previous.nextOpening)&&same(m.priorMonth,m.previous),'RESTORE_LINEAGE');
+  }else ok(m.priorMonth===null,'RESTORE_LINEAGE');
+  const components={...m.period,referenceData:read(m.master,true)};
+  ok(logicalSame(ref('referenceData',components.referenceData),m.contentIds.referenceData),'RESTORE_MASTER');
+  const opening=m.opening?read(m.opening,true):null,result=m.resultData,display=read(m.display,true);
+  const nextOpening=m.nextOpening?read(m.nextOpening,true):null;
+  for(const r of m.sourceRefs)read(r,true);
+  const navGroups=m.navGroupRefs.map(r=>read(r,true));
+  const calc=_makeC4CheckpointCalculator734_('C4_MONTH734');
+  const replay=calc({date:m.date,kind:'DAILY_CLOSE',calculationVersion:'gas-history-source-954fd4ae-r2',
+   manifest:{components:Object.fromEntries(kinds.map(k=>[k,{schema:components[k].schema,asOf:m.coverage[k].asOf,confirmed:true}]))},
+   inputs:Object.fromEntries(kinds.map(k=>[k,components[k].data])),includeAttribution:true,
+   c4Month:m.month,c4Opening:opening,c4Genesis:!opening,c4Seal:m.sealed,c4NavGroups:navGroups});
+  const account=_c4AccountProjection734_(opening?.accountProjection??null,components.ledger.data,components.referenceData.data.codeRows,replay.rows,m.date);
+  if(replay.opening)replay.opening.accountProjection=account.state;
+  if(result.cutoffOnly)ok(!m.published&&m.sealed&&nextOpening&&result.rows.length===0&&m.lastValuationDate===display.date,'CUTOFF');
+  else ok(same(replay.rows,result.rows)&&same(replay.attribution,result.attribution),'RESTORE_PARITY');
+  if(nextOpening)ok(same(replay.opening,nextOpening),'RESTORE_PARITY');
+  let computedMonthProjection=null;
+  if(m.monthProjectionSha){
+   computedMonthProjection=_c42MonthProjection734_(components.ledger.data,m.date);
+   ok(m.published&&['CONTROL','DISPLAY'].includes(m.monthProjectionStorage)&&
+    (m.monthProjectionStorage!=='DISPLAY'||same(display.monthProjection,computedMonthProjection))&&
+    io.hash(c(computedMonthProjection))===m.monthProjectionSha,'RESTORE_MONTH_PROJECTION');
+  }
+  if(m.published)ok(same(display.positions,result.rows.map(r=>r.slice(0,11)))&&display.date===m.date&&same(display.accountRows,account.projection.accountRows)&&same(display.unverifiedCodes,account.projection.unverifiedCodes),'RESTORE_DISPLAY');
+
+  const {monthProjection,...publicDisplay}=display;
+  return {head,manifest:m,components,opening,result,display:publicDisplay,...(computedMonthProjection?{monthProjection:{month:computedMonthProjection.month,date:computedMonthProjection.date,trades:_c42ProjectionTrades734_(computedMonthProjection)}}:{}),candidate:true,readOnly:true};
+ }
+ function tick(req,limit=8){
+  io.beginInvocation?.();const work=apply(req,true);
+  // Collection/finance WAIT does not block independent backup debt. In production
+  // a measured budget must allow this phase; no separate trigger is implied.
+  const backup=backupStep(limit,true);return {work,backup,candidate:true};
+ }
+ return {apply,backupStep,restore,tick};
+}
+
+// Checkpoint every seventh publication. The predecessor's exact digest is
+// mandatory even when the delta contains no new market rows.
+function _c41Expand734_(m,read){
+ if(!m.deltaDepth)return m;
+ if(!Number.isInteger(m.deltaDepth)||m.deltaDepth<1||m.deltaDepth>6||!m.previous)throw Error('C41_DEPTH');
+ const prev=read(m.previous);
+ if(prev.month!==m.month||prev.date>=m.date||(prev.deltaDepth||0)!==m.deltaDepth-1)throw Error('C41_PREDECESSOR');
+ const base=_c41Expand734_(prev,read),period={};
+ for(const [k,x] of Object.entries(m.period)){
+  if(x.schema!==base.period[k].schema)throw Error('C41_SCHEMA');
+  period[k]={schema:x.schema,data:base.period[k].data.concat(x.data)};
+ }
+ return {...m,period};
+}

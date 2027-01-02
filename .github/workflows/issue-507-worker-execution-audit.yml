@@ -1,15 +1,9 @@
 name: issue-507-worker-execution-audit
 
 # Read-only Apps Script execution history. NO script.run or Sheet writes.
-# 2026-11-11: CLASPRC_JSON refresh has no script.processes OAuth scope.
-# 03:17 KST schedule was deterministically failing. Keep manual diagnostic and
-# PR source-contract test, but do not run credentialed process audit unattended
-# until owner explicitly reauthorizes script.processes for the refresh token.
+# OAuth process scope is not verified; keep only protected manual diagnostic.
+# Mandatory Quality CI imports and exercises the same offline parser.
 on:
-  pull_request:
-    paths:
-      - 'scripts/issue507-worker-execution-audit.mjs'
-      - '.github/workflows/issue-507-worker-execution-audit.yml'
   workflow_dispatch:
 
 permissions:

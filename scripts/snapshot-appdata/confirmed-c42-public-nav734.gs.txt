@@ -1,0 +1,90 @@
+// Candidate source-only prior-date NAV adapter for the already implemented
+// public Hanwha primary and FunETF KB class endpoints. The old collectors
+// explicitly exclude current KST day quotes: keep that rule. A same-day
+// official rendered KOFIA receipt is a separate reviewed source contract.
+// No actual requests or provider authorization are issued by this file.
+function _c42PublicNavRequest734_(s){
+ const day=_makeConfirmedCanonicalDayValidator_(),ok=(x,k)=>{if(!x)throw Error('C42_PUBLIC_NAV_'+k);};
+ ok(s&&day(s.sourceDate)&&s.date===s.sourceDate,'DATE');
+ const to=s.sourceDate,from=new Date(Date.parse(to+'T00:00:00Z')-31*86400000).toISOString().slice(0,10);
+ if(s.asset==='F00001'&&s.navChannel==='HANWHA_PRIMARY')
+  return {channel:s.navChannel,asset:s.asset,classId:'008942',provider:'HANWHA_2045_CRPE',from,to,
+   url:'https://www.hanwhafund.co.kr/api/fund/dailyPrice?fundCd=008942&period=&startDate='+from+'&endDate='+to,
+   referer:'https://www.hanwhafund.co.kr/ko/fund/search/008942'};
+ if(s.asset==='F00002'&&s.navChannel==='FUNETF_KB')
+  return {channel:s.navChannel,asset:s.asset,classId:'KR5223AQ0185',provider:'KB_VALUE_ST',from,to,
+   url:'https://www.funetf.co.kr/api/public/product/view/fundnav?fundCd=KR5223AQ0185&gijunYmd='+to.replace(/-/g,'')+
+    '&schNavMode=&schNavStDt='+from.replace(/-/g,'')+'&schNavEdDt='+to.replace(/-/g,''),
+   referer:'https://www.funetf.co.kr/product/fund/view/KR5223AQ0185'};
+ throw Error('C42_PUBLIC_NAV_CLASS');
+}
+
+// Exact raw JSON bytes remain in the evidence envelope. Compare the
+// requested class/date and three prior authoritative anchors before
+// accepting any value. These are not KOFIA-rendered receipts.
+function _decodeC42PublicNav734_(text,s,anchors,observedAt,hash){
+ const c=_confirmedInputCanonical_,h=x=>hash(c(x)),day=_makeConfirmedCanonicalDayValidator_(),
+  ok=(x,k)=>{if(!x)throw Error('C42_PUBLIC_NAV_'+k);};
+ const req=_c42PublicNavRequest734_(s),kst=new Date(observedAt+32400000).toISOString().slice(0,10);
+ ok(Number.isSafeInteger(observedAt)&&s.sourceDate<kst&&typeof text==='string'&&text.length>0&&text.length<=2000000,'PRIOR_DATE');
+ const raw=JSON.parse(text);
+ ok(raw?.schema==='C42_PUBLIC_NAV_SERIES_V1'&&c(raw.request)===c(req)&&raw.observedAt===observedAt&&
+  typeof raw.payload==='string'&&raw.payload.length<=1000000&&hash(raw.payload)===raw.payloadSha&&raw.contractSha===s.contractSha&&
+  raw.calendarSha===s.calendarSha,'RAW');
+ const payload=JSON.parse(raw.payload),items=s.navChannel==='HANWHA_PRIMARY'?payload.list:payload;
+ ok(Array.isArray(items)&&items.length>0&&items.length<=400,'ROWS');
+ const byDate=new Map();
+ for(const item of items){
+  ok(item&&typeof item==='object','ROW');
+  let rawDate,rawNav;
+  if(s.navChannel==='HANWHA_PRIMARY'){
+   rawDate=String(item.wkdate??'').trim();const number=String(item.price??'').trim();
+   ok(/^(?:\d+|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?$/.test(number),'HANWHA_NUMBER');rawNav=number.replace(/,/g,'');
+  }else{
+   rawDate=String(item.gijunYmd??'');ok(/^\d{8}$/.test(rawDate)&&typeof item.gijunGa==='number','KB_SCHEMA');
+   rawNav=String(item.gijunGa);if(item.fundCd!==undefined)ok(item.fundCd===req.classId,'CLASS');
+  }
+  const date=/^\d{8}$/.test(rawDate)?rawDate.slice(0,4)+'-'+rawDate.slice(4,6)+'-'+rawDate.slice(6):rawDate.replace(/[./]/g,'-');
+  const nav=Number(rawNav);
+  ok(day(date)&&/^\d+(?:\.\d+)?$/.test(rawNav)&&Number.isFinite(nav)&&nav>0,'ROW_VALUE');
+  if(date<req.from||date>req.to)continue;
+  ok(!byDate.has(date)||byDate.get(date)===nav,'CONFLICT');byDate.set(date,nav);
+ }
+ const baseline=new Map();
+ for(const row of anchors??[]){
+  if(row[1]!==s.asset||row[4]>=req.to||row[4]<req.from)continue;
+  ok(row[8]===req.provider&&row[0]===row[4]&&day(row[4])&&typeof row[3]==='number'&&Number.isFinite(row[3])&&row[3]>0&&!baseline.has(row[4]),'ANCHOR_ID');
+  baseline.set(row[4],row[3]);
+ }
+ const last=[...baseline.keys()].sort().slice(-3);
+ ok(last.length===3&&last.every(d=>byDate.has(d)&&byDate.get(d)===baseline.get(d)),'ANCHOR');
+ for(const [d,v] of byDate)if(baseline.has(d))ok(baseline.get(d)===v,'ANCHOR_CONFLICT');
+ // The exact requested prior day may genuinely not have been published yet.
+ if(!byDate.has(req.to))return null;
+ return {nav:byDate.get(req.to),provider:req.provider,channel:req.channel,rawSha:hash(text),requestSha:h(req)};
+}
+
+function _makeC42ReviewedPublicNav734_(io){
+ const c=_confirmedInputCanonical_,ok=(x,k)=>{if(!x)throw Error('C42_PUBLIC_NAV_'+k);};
+ ok(['now','hash','hashBytes','encode','decode','fetch','verifyContract'].every(k=>typeof io[k]==='function'),'PORT');
+ function read(s,scope){
+  const req=_c42PublicNavRequest734_(s),now=io.now(),today=new Date(now+32400000).toISOString().slice(0,10);
+  if(req.to>=today)return {status:503,reason:'SAME_DAY_FINAL_NOT_PROVEN',retryAfter:Date.parse(today+'T00:00:00+09:00')+86400000};
+  // Only the exact selected public endpoint may be used. An authorization
+  // denial is not a reason to switch provider, credential or route.
+  if(io.verifyContract(s,scope,req)!==true)return {status:403};
+  let response;
+  try{response=io.fetch(req.url,{method:'get',followRedirects:false,muteHttpExceptions:true,headers:{Accept:'application/json',Referer:req.referer}});}
+  catch(_){return {status:503,reason:'TRANSPORT_UNAVAILABLE'};}
+  if(response?.status!==200)return {status:response?.status??503};
+  const bytes=response.bytes;
+  ok(bytes?.length>0&&bytes.length<=1000000,'SIZE');
+  const payload=io.decode(bytes),payloadSha=io.hashBytes(bytes);
+  ok(io.hash(payload)===payloadSha,'UTF8');
+  const observedAt=io.now(),text=c({schema:'C42_PUBLIC_NAV_SERIES_V1',request:req,observedAt,payload,payloadSha,
+   contractSha:s.contractSha,calendarSha:s.calendarSha});
+  const envelope=io.encode(text);
+  return {status:200,bytes:envelope,rawSha:io.hashBytes(envelope),observedAt,rawFormat:'C42_NAV_PUBLIC_SERIES'};
+ }
+ return {read};
+}

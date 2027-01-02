@@ -3,6 +3,12 @@
 function _confirmExistingSnapshotTrigger_(cfg, event, handler, io) {
  if(!cfg||!event||!handler||!io||typeof event.triggerUid!=='string'||!event.triggerUid)
    throw Error('SNAPSHOT_TRIGGER_EVENT_REQUIRED');
+ // An event can enter a logical route only while the private, verified
+ // dispatcher owns this exact object. Its physical UID is never replaced.
+ if(handler!=='runConfirmedC15Dispatcher734'&&typeof _confirmedC15BoundTrigger734_==='function'){
+  const physical=_confirmedC15BoundTrigger734_(cfg,event,handler,io);
+  if(physical)return physical;
+ }
  const record=cfg.triggers&&Object.prototype.hasOwnProperty.call(cfg.triggers,handler)?cfg.triggers[handler]:null;
  if(!record||record.uid!==event.triggerUid||!['CLOCK','ON_EDIT','ON_CHANGE'].includes(record.eventType))
    throw Error('SNAPSHOT_TRIGGER_NOT_REGISTERED');

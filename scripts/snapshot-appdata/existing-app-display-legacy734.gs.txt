@@ -1,0 +1,24 @@
+// Install only on the legacy v378 READ_ONLY release. POST only; no fallback if secret absent.
+function _issue734ReadConfirmedAppDisplay_(p){
+ try{
+  var props=PropertiesService.getScriptProperties(),expected=String(props.getProperty('access_token')||'').trim(),provided=String(p&&p.accessToken||'');
+  if(!expected||expected.length!==provided.length)return jsonError('AUTH_REQUIRED',{errorCode:'AUTH_REQUIRED'});
+  var mismatch=0;for(var i=0;i<expected.length;i++)mismatch|=expected.charCodeAt(i)^provided.charCodeAt(i);
+  if(mismatch!==0||!_issue734LegacyReadOnlyMode_()||!_issue507GateInside_)return jsonError('AUTH_REQUIRED',{errorCode:'AUTH_REQUIRED'});
+  if(Object.keys(p).some(k=>k!=='action'&&k!=='accessToken'))return jsonError('BAD_REQUEST',{errorCode:'BAD_REQUEST'});
+  var id=props.getProperty('issue734_display_copy_id_v1');
+  if(!id)return jsonError('DISPLAY_NOT_READY',{errorCode:'DISPLAY_NOT_READY'});
+  var ss=SpreadsheetApp.openById(id),sh=ss.getSheetByName('Display');
+  if(!sh||ss.getSheets().length!==1)return jsonError('DISPLAY_UNVERIFIED',{errorCode:'DISPLAY_UNVERIFIED'});
+  var h=sh.getRange('A1:E1').getValues()[0],n=Number(h[3]);
+  if(h[0]!=='PORTFOLIO734_DISPLAY_ONLY'||!Number.isSafeInteger(n)||n<1||n>120||!/^[a-f0-9]{64}$/.test(String(h[2])))throw Error('HEADER');
+  var parts=sh.getRange(2,1,n,1).getValues().map(r=>String(r[0]));
+  if(parts.some(s=>!s.startsWith('v1:')))throw Error('CHUNK');
+  var raw=parts.map(s=>s.slice(3)).join(''),after=sh.getRange('A1:E1').getValues()[0];
+  var sha=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,raw,Utilities.Charset.UTF_8).map(b=>(b&255).toString(16).padStart(2,'0')).join('');
+  if(JSON.stringify(h)!==JSON.stringify(after)||sha!==h[2])throw Error('COPY_DRIFT');
+  var v=JSON.parse(raw);
+  if(v.scope!=='CONFIRMED_STORED_DISPLAY_ONLY'||v.schema!==1||v.generation!==Number(h[1])||v.date!==h[4])throw Error('PAYLOAD');
+  return jsonOk({projection:v,legacyReadOnly:true});
+ }catch(_){return jsonError('DISPLAY_UNVERIFIED',{errorCode:'DISPLAY_UNVERIFIED'});}
+}

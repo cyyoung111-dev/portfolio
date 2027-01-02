@@ -1,0 +1,83 @@
+// Exact EOD seal comparison under the retained independently verified control
+// continuity. This is an isolated read-only proof, NOT a new durable approval
+// or an archive writer; no final label if control regime or version changed.
+function _verifyConfirmedC734StoredCloseout_(cfg,env,authority,review,backup){
+ const c=_confirmedInputCanonical_,hash=env.hash,digest=v=>hash(c(v)),same=(a,b)=>c(a)===c(b);
+ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v),safe=(outcome,x={})=>({outcome,eodVerified:false,operatingWrite:false,...x});
+ const day=review?.date,midnight=Date.parse(day+'T00:00:00+09:00')+86400000;
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||env?.scope!=='C734_EXISTING_CLOSEOUT_FIXTURE_ONLY'||
+    !review||review.scope!=='C734_EXISTING_CONTROL_SEAL_REHEARSAL'||!Number.isSafeInteger(midnight)||
+    !hex(review.rowsSha)||!hex(review.expectedSource?.manifestSha)||!/^job-[a-f0-9]{64}$/.test(review.evaluationKey||"")||
+    !hex(review.policySha)||!hex(review.approvalSha)||!env.verifyReviewedSeal(review))return safe('SEAL_REVIEW_HELD');
+ if(env.now()<midnight)return safe('MIDNIGHT_NOT_REACHED');
+ if(env.projectId()!==cfg.projectId)return safe('PROJECT_HELD');
+ const live=authority.inspect(),ctl=env.readVerifiedControl(),active=env.readVerifiedSealApproval();
+ if(live.pending!==false||!same(live.source,review.expectedSource)||!ctl?.ownerVerified||!ctl.singleWriter||!ctl.legacyExcluded||
+    ctl.regime!=='EXISTING_CONTINUOUS_CONTROL'||!hex(ctl.controlSha)||!Number.isSafeInteger(ctl.expiresAt)||env.now()>=ctl.expiresAt||
+    active?.sha!==review.approvalSha||active.policySha!==review.policySha)return safe('CURRENT_AUTHORITY_HELD');
+ const index=env.readCloseoutIndex(day);
+ if(!index||index.date!==day||!same(index.source,live.source)||!Number.isSafeInteger(index.capturedAt)||
+    index.capturedAt<Date.parse(day+'T22:00:00+09:00')||index.capturedAt>=midnight||
+    index.inputObjectSha!==live.head?.input?.sha||!hex(index.archiveRef?.sha)||
+    index.archiveRef.name!=='portfolio-backup-'+cfg.epoch+'-'+index.archiveRef.sha+'.json')return safe('ARCHIVE_INDEX_HELD');
+ // Existing independent archive readback and read-only restore, not the
+ // live authoritative AppData object reused as its own backup.
+ if(backup?.scope!=='C734_INDEPENDENT_FIXTURE_ONLY')return safe('INDEPENDENT_BACKUP_HELD');
+ const stored=backup.read(index.archiveRef);
+ if(stored?.name!==index.archiveRef.name||typeof stored.text!=='string')return safe('ARCHIVE_READBACK_HELD');
+ const archive=JSON.parse(stored.text);
+ if(archive.archiveSha!==index.archiveRef.sha)return safe('ARCHIVE_READBACK_HELD');
+ const restored=_openConfirmedPortableBackup_(archive,hash);
+ if(restored.readOnly!==true||restored.routeChanged!==false||!same(restored.head,live.head)||
+    !same(_confirmedInputManifest_(restored.bundle,hash).source,live.source)||!same(restored.snapshot.source,live.source))return safe('ARCHIVE_VERSION_HELD');
+ const rows=restored.snapshot.rows.filter(x=>x[0]===day),key=_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',day,live.source,hash);
+ const receipts=restored.snapshot.journal.filter(r=>r.eventId===key);
+ const sorted=rows.slice().sort((a,b)=>a[1].localeCompare(b[1]));
+ if(key!==review.evaluationKey||!rows.length||receipts.length!==1||!same(receipts[0].source,live.source)||
+    !same(receipts[0].dates,[day])||digest(sorted)!==review.rowsSha||
+    receipts[0].batchSha!==review.batchSha||receipts[0].afterDigest!==restored.snapshot.digest||
+    receipts[0].generation!==restored.snapshot.generation)return safe('EVALUATION_RECEIPT_HELD');
+ const proof=_readJointCloseoutContinuity734_(env,cfg,{date:day,capturedAt:index.capturedAt,archiveRef:index.archiveRef,
+   inputObjectSha:index.inputObjectSha,source:live.source},{source:live.source,pending:false,singleWriter:true,controlSha:ctl.controlSha});
+ if(!proof?.verified||proof.coveredThrough<midnight)return safe('CONTINUITY_HELD');
+ // Recheck mutable pins after original restore and continuity read. No
+ // downgrade to cached proof if the active source or authority moved.
+ if(!same(authority.inspect(),live)||!same(env.readVerifiedControl(),ctl)||!same(env.readCloseoutIndex(day),index)||
+    !same(env.readVerifiedSealApproval(),active)||env.now()>=ctl.expiresAt)return safe('SEAL_DRIFT_HELD');
+ return safe('EXACT_STORED_CLOSEOUT_REHEARSAL_VERIFIED',{eodVerified:true,productionEodVerified:false,restoreReadOnly:true,
+   date:day,rowsSha:review.rowsSha,source:live.source,archiveSha:archive.archiveSha,continuitySha:proof.proofSha});
+}
+
+// Reuse actual reviewed immutable rolling policy queue; no new daily consent,
+// no extension of expired scopes, and no presumed post-2026 provider method.
+// This is a preflight only. Existing policies are NOT rebound to the new C
+// consumer/registry by this function.
+function _inspectConfirmedC734PolicySuccession_(env,cfg,dates){
+ const fail=k=>{throw Error('C734_SUCCESSOR_'+k);},same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(env?.scope!=='C734_POLICY_REHEARSAL_ONLY'||env.projectId()!==cfg.projectId||!Array.isArray(dates)||dates.length>31||
+    !dates.every(d=>_jointCalendarDay734_(d))||new Set(dates).size!==dates.length)fail('REQUEST');
+ const queue=_jointRollingQueue734_(env,cfg),key='confirmed_install_'+cfg.epoch+'_joint_rolling_policy_refs',now=env.now();
+ const checks=[],loaded=new Map();
+ for(const date of dates.slice().sort()){
+  const w=queue.windows.find(x=>x.body.draft.periodStart<=date&&x.body.draft.periodEnd>=date);
+  if(!w){checks.push({date,outcome:'NO_REVIEWED_WINDOW'});continue;}
+  if(now>=w.body.expiresAt){checks.push({date,outcome:'REVIEW_WINDOW_EXPIRED'});continue;}
+  let verified=loaded.get(w.ref.sha);
+  if(verified===undefined){
+   try{verified=_readJointRollingWindow734_(env,cfg,w.ref,true);
+    if(!same(verified,w)||!_verifyJointYearEndPlanCoverage734_(env,cfg,verified))verified=null;
+   }catch(_){verified=null;}
+   loaded.set(w.ref.sha,verified);
+  }
+  if(!verified){checks.push({date,outcome:'PROVIDER_OR_PLAN_UNVERIFIED'});continue;}
+  const day=w.body.draft.calendarDays.find(x=>x.date===date),target=w.body.draft.targets.find(x=>x.date===date);
+  if(day?.status==='CLOSED'&&!target){checks.push({date,outcome:'REVIEWED_CLOSED',policySha:w.ref.sha});continue;}
+  if(day?.status!=='OPEN'||!target||!w.body.routes.includes('runPendingTradeSnapshotRebuild')){
+   checks.push({date,outcome:'TARGET_OR_ROUTE_HELD'});continue;
+  }
+  checks.push({date,outcome:now<w.body.notBefore?'REVIEWED_FUTURE_WINDOW':'REVIEWED_CURRENT_WINDOW',policySha:w.ref.sha});
+ }
+ if(env.get(key)!==queue.raw)fail('QUEUE_DRIFT');
+ return {outcome:checks.every(x=>['REVIEWED_CLOSED','REVIEWED_CURRENT_WINDOW','REVIEWED_FUTURE_WINDOW'].includes(x.outcome))?'REVIEWED_WINDOWS_PRESENT':'SUCCESSOR_GAP_HELD',
+  checks,providerWindowsChecked:loaded.size,policyChanged:false,operatingWrite:false,requiresCConsumerRebinding:true};
+}

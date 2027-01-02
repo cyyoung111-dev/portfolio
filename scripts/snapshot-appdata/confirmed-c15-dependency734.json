@@ -1,0 +1,25 @@
+{
+  "baseCommit": "896e3f9a1f852365a93b318cc4fc319f67f5c743",
+  "installed": false,
+  "scope": "C15_DEPENDENCY_READY_FRONTIER_AND_BOUNDED_WAIT_REASON",
+  "declarations": [
+    {
+      "name": "_confirmedC15Index734_",
+      "source": "confirmed-c-process734-c15.gs.txt",
+      "before": "2223ec8871dfa67fe163e688b18d1849528d1324a4ecc6de4d590b1d74c908e0",
+      "after": "d8f7408ffd99830b5b346ece523b51ffcfe610fbab950678f035a6b24b076b6e"
+    },
+    {
+      "name": "_makeConfirmedOperatingEntry_",
+      "source": "confirmed-operating-entry.gs.txt",
+      "before": "d4160d922d2c3bca2f2662c27fa7b6822691eb27ba41610a9e95550a1a7e819e",
+      "after": "f5a4f4eca2133ecfcbeae81d657501839526e380baac39f24d206fd4afcadfc5"
+    },
+    {
+      "name": "_runConfirmedC15Owner734_",
+      "source": "confirmed-c-process734-c15-owner.gs.txt",
+      "before": "65cc4dbd26aa9ed79beaed73d8f2b329c3c129a3280d36149e5fc2233f21f3ba",
+      "after": "b35a120d64fcc5d57b64b7b158ecd5f7b79184f517188e219428c2e65e94092f"
+    }
+  ]
+}

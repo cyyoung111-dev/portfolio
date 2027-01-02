@@ -1,0 +1,94 @@
+// Independent retained RAW resume. No source provider call and no financial authority.
+// It deliberately leaves every function in the active rolling consumer fingerprint unchanged.
+function _ownerResumeRetainedCloseRaw734_(handler,event,budget){
+ const fail=x=>{throw Error('RETAINED_CLOSE_RAW_'+x);};
+ const hex=x=>/^[a-f0-9]{64}$/.test(x||''),same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const waiting=()=>({outcome:'SOURCE_REPLAY_AWAITING_MATCHED_RECEIPT',jobs:[],replays:[],confirmed:false,sourceEvidenceVerified:false});
+ const deferred=()=>({outcome:'SCHEDULED_BUDGET_DEFERRED',jobs:[],replays:[],confirmed:false,sourceEvidenceVerified:false});
+ if(handler!=='runPendingTradeSnapshotRebuild'||!event||typeof budget?.mayStart!=='function')fail('ROUTE');
+ const p=_confirmedInstalledPorts_(),env=_ownerControlRecordGasEnv1680_(),cfg=p.cfg,prefix='confirmed_install_'+cfg.epoch+'_';
+ const verifiedFence=()=>p.ownerIo.withVerifiedReadFence(()=>{
+  const c=p.ownerIo.readOwnerControl();
+  if(!c.routeActive||!c.newWritersOpen||!c.legacyExcluded)fail('FENCE');
+  _confirmExistingSnapshotTrigger_(cfg,event,handler,{listOwnerTriggers:p.operatingIo.listOwnerTriggers,
+   now:p.operatingIo.now,hash:p.operatingIo.hash,runNonce:p.operatingIo.runNonce});
+ });
+ verifiedFence();
+ const now=env.now(),local=new Date(now+32400000),today=local.toISOString().slice(0,10);
+ if(local.getUTCHours()<19||[0,6].includes(local.getUTCDay()))return waiting();
+ if(!budget.mayStart(180000))return deferred();
+ const authority=_makeConfirmedInputAuthority_(_confirmedInputGasPort_(cfg),cfg);
+ const active=()=>_readActiveRollingDomesticPlan734_(env,cfg,_rollingPublicationConsumerSha734_(env.hash));
+ const checked=active();
+ if(!checked?.eligible||!hex(checked.planRef?.sha))return waiting();
+ const plan=checked.plan,planSha=checked.planRef.sha;
+ if(!plan||plan.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY')fail('PLAN');
+ const jobs=_scheduledMarketJobs734_(plan,'runDailyPortfolioClose1900',today).filter(j=>j.kind==='CLOSE'&&j.runDayStatus==='OPEN');
+ if(!jobs.length)return waiting();
+ if(jobs.length!==1)fail('AMBIGUOUS_JOB');
+ const job=jobs[0];
+ if(job.targetDate!==today||job.runDate!==today||job.session?.date!==today||job.session.market!=='KRX'||
+    job.session.status!=='OPEN'||job.session.verified!==true||!hex(job.session.evidenceSha)||
+    job.nhUnadjustedReviewed!==true||!hex(job.nhContractSha)||!hex(job.calendarEvidenceSha))fail('JOB');
+ const readPrior=()=>authority.io.lock(()=>authority.io.readCommittedInputs());
+ if(authority.inspect().pending!==false)fail('INPUT_PENDING');
+ const prior=readPrior(),source=_confirmedInputManifest_(prior,env.hash).source;
+ const codes=_independentDomesticCloseCodes734_(prior,today);
+ if(!Array.isArray(codes)||!codes.length||new Set(codes).size!==codes.length)fail('CODES');
+ const spec={kind:'CLOSE',date:today,codes,sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha};
+ const key=env.hash(_confirmedInputCanonical_(spec)),receiptKey=prefix+'market_source_'+key,replayKey=prefix+'market_replay_'+key;
+ const receiptRaw=env.get(receiptKey);
+ if(receiptRaw===null)return waiting();
+ const read=(ref,kind)=>{
+  if(!ref||!hex(ref.sha)||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id||'')||
+     ref.name!=='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+ref.sha+'.json')fail('REFERENCE');
+  const f=env.readAppData(ref);
+  if(!f||f.name!==ref.name||typeof f.text!=='string'||env.hash(f.text)!==ref.sha)fail('DIGEST');
+  const v=JSON.parse(f.text);
+  if(!v||v.kind!==kind||['epoch','projectId','cloudAppId','packageSha'].some(k=>v[k]!==cfg[k]))fail('IDENTITY');
+  return v;
+ };
+ const receiptRef=JSON.parse(receiptRaw),record={...read(receiptRef,'market-source-result'),receiptSha:receiptRef.sha};
+ if(!_sameScheduledSourceReceipt734_(record,{jobSha:key,planSha,source,job:spec},now))return waiting();
+ const current=()=>{
+  const a=active();
+  return a?.eligible===true&&same(a.planRef,checked.planRef)&&same(a.activationRef,checked.activationRef)&&
+   env.get(receiptKey)===receiptRaw&&authority.inspect().pending===false&&same(_confirmedInputManifest_(readPrior(),env.hash).source,source);
+ };
+ const outcome=ref=>({outcome:'SOURCE_COLLECTION_CHECKED',jobs:[{outcome:'SOURCE_ALREADY_COLLECTED',jobSha:key,receiptSha:receiptRef.sha}],
+  replays:[{outcome:'VERIFIED_RAW_REPLAY_ONLY',jobSha:key,receiptSha:ref.sha}],confirmed:false,sourceEvidenceVerified:false});
+ const verifyReplay=(ref)=>{const x=read(ref,'market-source-replay');
+  if(x.scope!=='VERIFIED_RAW_REPLAY_ONLY'||x.publicationAuthorized!==false||x.jobSha!==key||x.receiptSha!==receiptRef.sha||
+     !same(x.source,source)||!Array.isArray(x.extracts)||env.hash(_confirmedInputCanonical_({source:x.source,receiptSha:x.receiptSha,extracts:x.extracts}))!==x.reviewSha)
+   fail('REPLAY_BINDING');return x;};
+ const originalReplay=env.get(replayKey);
+ if(originalReplay!==null){
+  // Reconcile existing immutable replay first; a mismatched replay is never replaced.
+  return env.withUserLock(()=>{
+   if(!current()||env.get(replayKey)!==originalReplay)fail('DRIFT');
+   const ref=JSON.parse(originalReplay);verifyReplay(ref);
+   const extracts=_ownerIssueMarketDateExtracts734_(env,cfg,ref,source);
+   if(!Array.isArray(extracts)||!extracts.some(x=>x.kind==='closingPrices'&&x.sourceDate===today)||!current()||env.get(replayKey)!==originalReplay)fail('READBACK');
+   return outcome(ref);
+  });
+ }
+ // Only the four RAW reader operations are handed to the established replayer.
+ // No provider, fetch, auth, or storage port is exposed to this stage.
+ const raw=_ownerIndependentMarketGasIo734_(env,{session:()=>null,krxReleased:()=>false});
+ if(!budget.mayStart(180000))return deferred();
+ const replay=_replayScheduledMarketResult734_(prior,record,job,{hash:raw.hash,hashBytes:raw.hashBytes,
+  readPrivateRaw:raw.readPrivateRaw,decodeRaw:raw.decodeRaw},true);
+ return env.withUserLock(()=>{
+  if(!current()||env.get(replayKey)!==originalReplay)fail('DRIFT');
+  const body=JSON.stringify({...replay,epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,kind:'market-source-replay'}),
+   sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-market-source-replay-'+sha+'.json';
+  let hits=env.find(name);
+  if(!Array.isArray(hits)||hits.length>1)fail('LOOKUP');
+  if(!hits.length){const created=env.create(name,body);hits=env.find(name);if(hits.length!==1||hits[0].id!==created.id)fail('CREATE');}
+  const ref={id:hits[0].id,name,sha};verifyReplay(ref);
+  const extracts=_ownerIssueMarketDateExtracts734_(env,cfg,ref,source);
+  if(!Array.isArray(extracts)||!extracts.some(x=>x.kind==='closingPrices'&&x.sourceDate===today)||!current()||env.get(replayKey)!==originalReplay)fail('READBACK');
+  const rawRef=JSON.stringify(ref);env.set(replayKey,rawRef);if(env.get(replayKey)!==rawRef)fail('POINTER_READBACK');
+  return outcome(ref);
+ });
+}

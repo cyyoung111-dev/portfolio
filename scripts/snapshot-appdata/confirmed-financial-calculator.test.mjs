@@ -84,15 +84,17 @@ test('schema, provenance, reference and conflicting FX fail before calculation',
 });
 
 const hash=s=>createHash('sha256').update(s).digest('hex');
-function runtimeFixture(){
+function runtimeFixture(extraClose=false){
  const context=vm.createContext({get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS');},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS');}});
  vm.runInContext(['independent-writer-gate','confirmed-input-manifest','confirmed-input-authority',
   'confirmed-calculation-coordinator','confirmed-financial-calculator','confirmed-portfolio-runtime','trigger-binding','confirmed-operating-entry','confirmed-source-publication','confirmed-portable-backup','confirmed-device-mutation'].map(load).join('\n'),context);
  let head=null,pending=null,locked=false,count=0;const objects=new Map();
  let readHook=null;
- const port={hash,bytes:s=>Buffer.byteLength(s),
+ let hashes=0,heads=0,pendingReads=0;
+ const stats={get:()=>({hashes,heads,pendingReads}),reset:()=>{hashes=heads=pendingReads=0;}};
+ const port={hash:s=>{hashes++;return hash(s);},bytes:s=>Buffer.byteLength(s),
   lock(fn){assert.equal(locked,false);locked=true;try{return fn();}finally{locked=false;}},
-  getHead:()=>clone(head),getPending:()=>clone(pending),
+  getHead:()=>{heads++;return clone(head);},getPending:()=>{pendingReads++;return clone(pending);},
   setHead(v){assert.equal(locked,true);head=clone(v);},
   setPending(v){assert.equal(locked,true);pending=clone(v);},
   createObject(name,text){assert.equal(locked,true);const id='confirmed_runtime_object_'+(++count);objects.set(id,{name,text});return {id,name};},
@@ -102,6 +104,7 @@ function runtimeFixture(){
   credentialSha:hash('new-synthetic-credential-'.repeat(3)),legacyCredentialSha:hash('old-synthetic-credential-'.repeat(3))};
  const auth={epoch:cfg.epoch,credential:'new-synthetic-credential-'.repeat(3)};
  const f=fixture(),inputs={};
+ if(extraClose)f.inputs.closingPrices.push([prev,'005930','Domestic',110,'','KRX']);
  for(const [name,data] of Object.entries(f.inputs)){
   inputs[name]={...f.manifest.components[name],revision:'r1',origin:'synthetic-confirmed',
    marketDates:{KRX:name==='closingPrices'?later:null,US:name==='closingPrices'?later:null,FX:name==='fx'?later:null},
@@ -117,7 +120,7 @@ function runtimeFixture(){
   next.inputs.fx.data[0][2]=1500;next.inputs.fx.contentSha=hash(context._confirmedInputCanonical_(next.inputs.fx.data));
   return runtime.publishInputs(next,source);
  };
- return {runtime,auth,context,port,cfg,bundle,source,seed:clone(head),count:()=>count,reviseFx,setReadHook:fn=>{readHook=fn;}};
+ return {runtime,auth,context,port,cfg,bundle,source,stats,seed:clone(head),count:()=>count,reviseFx,setReadHook:fn=>{readHook=fn;}};
 }
 test('composed runtime runs actual financial calculator once across seven calculation handlers and two device requests',()=>{
  const f=runtimeFixture(),r=f.runtime,auth=f.auth,initial=clone(r.readForDevice(auth));
@@ -177,8 +180,8 @@ test('FX source/method and full ledger metadata are mandatory for revised input 
  f.inputs.fx[0][4]='MAR';f.inputs.ledger[0][13]='';assert.throws(()=>run(f),/ROW_INVALID/);
 });
 
-function entryFixture(){
- const f=runtimeFixture(),r=f.runtime,auth=f.auth;
+function entryFixture(extraClose=false){
+ const f=runtimeFixture(extraClose),r=f.runtime,auth=f.auth;
  const handlers=['runPendingTradeSnapshotRebuild','runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845',
   'runPortfolioCloseBackfill2210','runPortfolioHistoricalBackfill2240','runPortfolioHistoricalBackfill0010',
   'runDeferredFundAfterPortfolioCloseFailure','runPortfolioCloseWatchdog2030','handleSnapshotIntegritySheetEdit','handleSnapshotIntegritySheetChange'];
@@ -440,4 +443,606 @@ test('registered close trigger publishes linked generation before calculating, n
  assert.equal(f.read().result.lastCommitInputMatchesCurrent,true);
  f.trigger('runPortfolioCloseWatchdog2030');assert.equal(calls,1);
  f.trigger('runPortfolioHistoricalBackfill0010');assert.equal(calls,1);
+});
+
+test('optional FX attribution preserves stored valuation and distinguishes missing foreign acquisition metadata',()=>{
+ const f=fixture(),base=run(f);
+ f.includeAttribution=true;
+ let r=clone(calculate(f));assert.deepEqual(r.rows,base);
+ let a=r.attribution,p=Object.fromEntries(a.positions.map(x=>[x.code,x]));
+ assert.equal(a.complete,false);assert.equal(a.missingCount,1);assert.equal(a.fxPnl,null);
+ assert.equal(p.NVDA.fxPnl,null);assert.equal(p['005930'].pricePnl,160);assert.equal(p.F00001.fxPnl,0);
+ f.inputs.ledger[2][11]=5;f.inputs.ledger[2][12]=1400;
+ f.inputs.fx.push([date,'USD',1500,'synthetic-official-fx','MAR']);
+ r=clone(calculate(f));a=r.attribution;p=Object.fromEntries(a.positions.map(x=>[x.code,x]));
+ assert.equal(a.complete,true);assert.equal(p.NVDA.fxPnl,1000);
+ assert.equal(p.NVDA.pricePnl,3000);assert.equal(p.NVDA.totalPnl,4000);
+ assert.equal(a.pricePnl+a.fxPnl,r.rows.reduce((s,row)=>s+row[8],0));
+ f.inputs.ledger.push([date,'sell','','US stock','NVDA',1,9000,'주식','',0,'','','','fixture-fx-sell']);
+ r=clone(calculate(f));p=Object.fromEntries(r.attribution.positions.map(x=>[x.code,x]));
+ assert.equal(p.NVDA.fxPnl,500);assert.equal(p.NVDA.pricePnl,1500);
+ f.inputs.ledger.push([date,'split','','US stock','NVDA','','','주식','',2,'','','','fixture-fx-split']);
+ f.inputs.closingPrices.push([date,'NVDA','US stock',3,'','NH_CLOSE']);
+ r=clone(calculate(f));p=Object.fromEntries(r.attribution.positions.map(x=>[x.code,x]));
+ assert.equal(p.NVDA.fxPnl,500);assert.equal(p.NVDA.pricePnl,1500);
+ f.inputs.ledger[2][12]=1300;r=clone(calculate(f));assert.equal(r.attribution.complete,false);
+});
+test('dashboard FX attribution is read-only and rejects stale snapshot or mismatched captured checkpoint',()=>{
+ const f=runtimeFixture(),view=clone(f.runtime.readForDevice(f.auth)),count=f.count();
+ const a=clone(f.runtime.readDashboardAttribution(f.auth,view));
+ assert.equal(a.date,date);assert.equal(a.missingCount,1);assert.equal(f.count(),count);
+ f.reviseFx();
+ assert.equal(f.runtime.readDashboardAttribution(f.auth,view),null);
+ assert.equal(f.runtime.readDashboardAttribution(f.auth,clone(f.runtime.readForDevice(f.auth))),null);
+});
+
+test('bounded historical attribution uses the same indexed calculation and does not fill unknown days',()=>{
+ const f=fixture();f.includeAttribution=true;f.attributionDates=[date,prev];
+ const batch=clone(calculate(f)).history;
+ assert.equal(batch.length,2);assert.deepEqual(batch[0].result.rows,run({...f,attributionDates:undefined}));
+ assert.equal(batch[0].result.attribution.complete,false);
+ assert.equal(batch[1].result,null); // previous domestic closing price is absent
+ assert.throws(()=>calculate({...f,attributionDates:[date,date]}),/ATTRIBUTION_DATES/);
+ assert.throws(()=>calculate({...f,attributionDates:[later]}),/ATTRIBUTION_DATES/);
+});
+test('historical attribution paginates captured stored dates, refuses stale and never changes state',()=>{
+ const f=runtimeFixture(),r=f.runtime,view=clone(r.readForDevice(f.auth)),count=f.count();
+ const req={...f.auth,checkpoint:view.checkpoint,offset:0,limit:30};
+ const page=clone(r.readAttributionHistory(req));
+ assert.equal(page.total,1);assert.equal(page.nextOffset,null);assert.equal(page.history[0].status,'ACQUISITION_BASIS_UNVERIFIED');
+ assert.equal(page.history[0].fxPnl,null);assert.equal(f.count(),count);
+ assert.equal(clone(r.readAttributionHistory({...req,offset:1})).history.length,0);
+ assert.throws(()=>r.readAttributionHistory({...req,limit:31}),/ATTRIBUTION_REQUEST/);
+ f.reviseFx();assert.throws(()=>r.readAttributionHistory(req),/ATTRIBUTION_STALE/);
+ const newView=clone(r.readForDevice(f.auth));
+ assert.equal(clone(r.readAttributionHistory({...req,checkpoint:newView.checkpoint})).history[0].status,'STORED_ROWS_NOT_REPRODUCED');
+});
+
+test('active publication protects exact approved source and impact dates from new ledger mutation',()=>{
+ const f=entryFixture(),source=f.read().result.currentInput;
+ const req={action:'mutateSource',...f.auth,kind:'ledger',eventId:'fixture_block_trade_001',date,checkpoint:f.read().result.checkpoint,expectedRowSha:null,row:[date,'buy','','Domestic','005930',1,100,'주식','',0,'','','','fixture-block-trade']};
+ f.io.readLinkedPublication=()=>({expectedSource:source});
+ assert.equal(f.post(req).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');assert.equal(f.count(),2);
+ f.reviseFx();
+ const laterReq={...req,checkpoint:f.read().result.checkpoint};
+ assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');assert.equal(f.count(),3);
+ const nextSource=f.read().result.currentInput;
+ f.io.readLinkedPublication=()=>({expectedSource:source,expired:true});
+ assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');
+ f.io.readPublishedImpact=(s,audit)=>{assert.equal(audit,true);return {source:nextSource,dates:[date]};};
+ assert.equal(f.post(laterReq).error,'CONFIRMED_ENTRY_PUBLICATION_PENDING');
+ f.runtime.runForDevice({...f.auth,date,checkpoint:laterReq.checkpoint});
+ const save={...laterReq,checkpoint:f.read().result.checkpoint};
+ assert.equal(f.post(save).ok,true);
+ assert.equal(f.post(save).result.reused,true);
+});
+test('verified committed mutation resolves exact impact date without reusing old regular readiness',()=>{
+ const f=entryFixture(),old=f.bundle.inputs.ledger.data[0],row=clone(old);row[5]=11;
+ const req={action:'mutateSource',...f.auth,kind:'ledger',eventId:'fixture_real_impact_001',date,checkpoint:f.read().result.checkpoint,
+  expectedRowSha:hash(f.context._confirmedInputCanonical_(old)),row};
+ assert.equal(f.post(req).ok,true);
+ f.io.resolveTarget=()=>{throw Error('OLD_SOURCE_READINESS');};
+ const proof=f.runtime.readMutationImpact({...f.auth,verifyNext:true});
+ assert.equal(proof.nextDate,date);assert.equal(proof.readiness.source.sourceGeneration,2);
+ assert.equal(f.trigger('runPendingTradeSnapshotRebuild').job.receipt.source.sourceGeneration,2);
+ assert.equal(f.runtime.readMutationImpact(f.auth).pendingCount,0);
+ assert.throws(()=>f.trigger('runDailyPortfolioClose1900'),/OLD_SOURCE_READINESS/);
+});
+
+test('historical FX attribution preserves single-date outcomes and same-day order for nonchronological requests',()=>{
+ const f=fixture();f.date=later;f.includeAttribution=true;
+ f.inputs.ledger[2][11]=5;f.inputs.ledger[2][12]=1400;
+ f.inputs.ledger.push([date,'sell','','US stock','NVDA',1,9000,'주식','',0,'','','','fixture-batch-sell']);
+ f.inputs.ledger.push([date,'split','','US stock','NVDA','','','주식','',2,'','','','fixture-batch-split']);
+ f.inputs.closingPrices.push([prev,'005930','Domestic',110,'','KRX'],[date,'NVDA','US stock',3,'','NH_CLOSE']);
+ f.inputs.fx.push([date,'USD',1500,'synthetic-official-fx','MAR']);
+ // Real source order can contain earlier dates after newer dates, but
+ // same-day trade order must not be changed.
+ f.inputs.ledger=[...f.inputs.ledger.slice(4),...f.inputs.ledger.slice(0,4)];
+ const original=clone(f);
+ const singles=new Map([prev,date,later].map(d=>[d,clone(calculate({...f,date:d}))]));
+ for(const dates of [[later,prev,date],[prev,date,later],[date,later,prev]]){
+  const actual=clone(calculate({...f,attributionDates:dates})).history;
+  assert.deepEqual(actual,dates.map(d=>({date:d,result:singles.get(d)})));
+  assert.deepEqual(f,original);
+ }
+ assert.equal(singles.get(date).attribution.positions.find(p=>p.code==='NVDA').fxPnl,500);
+ // Unknown acquisition metadata still propagates until the reducer resets it.
+ f.inputs.ledger.find(r=>r[13]==='fixture-trade-3')[12]='';
+ const unknown=clone(calculate({...f,attributionDates:[later,prev,date]})).history;
+ assert.ok(unknown.every(x=>x.result.attribution.complete===false));
+});
+
+test('read-only detail routes verify input manifest once, preserve checkpoint and never write',()=>{
+ const f=runtimeFixture(),r=f.runtime,view=clone(r.readForDevice(f.auth)),count=f.count();
+ const orig=f.context._confirmedInputManifest_;let manifests=0;
+ f.context._confirmedInputManifest_=(...args)=>{manifests++;return orig(...args);};
+ const req={...f.auth,checkpoint:view.checkpoint,offset:0,limit:30};
+ const a=clone(r.readAttributionHistory(req));
+ assert.equal(manifests,1);assert.deepEqual(a.checkpoint,view.checkpoint);
+ manifests=0;
+ const p=clone(r.readSourcePage({...req,kind:'ledger'}));
+ assert.equal(manifests,1);assert.deepEqual(p.checkpoint,view.checkpoint);
+ assert.equal(p.total,f.bundle.inputs.ledger.data.length);
+ for(const row of p.rows)assert.equal(row.rowSha,hash(f.context._confirmedInputCanonical_(row.row)));
+ manifests=0;
+ assert.ok(r.readDashboardAttribution(f.auth,view));assert.equal(manifests,1);
+ assert.equal(f.count(),count);
+ assert.throws(()=>r.readAttributionHistory({...req,credential:'invalid'}),/AUTH_DENIED/);
+ f.reviseFx();
+ assert.throws(()=>r.readAttributionHistory(req),/ATTRIBUTION_STALE/);
+ assert.throws(()=>r.readSourcePage({...req,kind:'ledger'}),/SOURCE_PAGE_STALE/);
+ assert.equal(r.readDashboardAttribution(f.auth,view),null);
+});
+test('historical FX sweep preserves failed early dates and acquisition reset after full sale and repurchase',()=>{
+ const f=fixture();f.date=later;f.includeAttribution=true;
+ // Earlier date cannot reproduce a domestic close. Unknown foreign basis is
+ // subsequently reset by full liquidation; same-day repurchase is ordered.
+ f.inputs.ledger.push([date,'sell','','US stock','NVDA',2,9000,'주식','',0,'','','','fixture-sweep-sale']);
+ f.inputs.ledger.push([date,'buy','','US stock','NVDA',1,7500,'주식','',0,'',5,1500,'fixture-sweep-rebuy']);
+ f.inputs.fx.push([date,'USD',1500,'synthetic-official-fx','MAR']);
+ const original=clone(f);
+ const expected=new Map([prev,date,later].map(d=>{
+  try{return [d,clone(calculate({...f,date:d}))];}catch(_){return [d,null];}
+ }));
+ assert.equal(expected.get(prev),null);
+ assert.equal(expected.get(date).attribution.complete,true);
+ assert.equal(expected.get(later).attribution.complete,true);
+ for(const dates of [[later,prev,date],[date,later,prev],[prev,date,later]]){
+  assert.deepEqual(clone(calculate({...f,attributionDates:dates})).history,
+   dates.map(d=>({date:d,result:expected.get(d)})));
+ }
+ assert.deepEqual(f,original);
+});
+
+test('history diagnostics preserve failure results and report only fixed categories',()=>{
+ const f=fixture();f.includeAttribution=true;f.attributionDates=[date,prev];
+ const plain=clone(calculate(f)).history;
+ const diagnostic=clone(calculate({...f,attributionDiagnostics:true})).history;
+ assert.deepEqual(diagnostic.map(({date,result})=>({date,result})),plain);
+ assert.equal(diagnostic[1].reason,'PRICE_UNVERIFIED');
+ assert.equal(diagnostic[0].reason,undefined);
+ const f2=runtimeFixture(),r=f2.runtime,view=clone(r.readForDevice(f2.auth)),count=f2.count();
+ const req={...f2.auth,checkpoint:view.checkpoint,offset:0,limit:30};
+ const page=clone(r.readAttributionHistory(req));
+ assert.equal(page.history[0].reason,'ACQUISITION_BASIS_UNVERIFIED');
+ assert.deepEqual(page.reasonCounts,{ACQUISITION_BASIS_UNVERIFIED:1});
+ assert.equal(page.history[0].fxPnl,null);assert.equal(f2.count(),count);
+ f2.reviseFx();const current=clone(r.readForDevice(f2.auth));
+ const drift=clone(r.readAttributionHistory({...req,checkpoint:current.checkpoint}));
+ assert.equal(drift.history[0].status,'STORED_ROWS_NOT_REPRODUCED');
+ assert.equal(drift.history[0].reason,'STORED_FINANCIAL_FIELDS_MISMATCH');
+ assert.deepEqual(drift.reasonCounts,{STORED_FINANCIAL_FIELDS_MISMATCH:1});
+ assert.equal(drift.history[0].pricePnl,null);assert.equal(drift.history[0].fxPnl,null);
+});
+
+test('one-pass historical row comparison preserves canonical classification priority and exact financial values',()=>{
+ const f=runtimeFixture(),classify=f.context._confirmedStoredAttributionMismatch734_,same=(a,b)=>f.context._confirmedInputCanonical_(a)===f.context._confirmedInputCanonical_(b);
+ const rows=clone(f.runtime.readForDevice(f.auth).rows).sort((a,b)=>a[1].localeCompare(b[1]));
+ const previous=(a,b)=>same(a,b)?null:!same(a.map(x=>x[1]),b.map(x=>x[1]))?'STORED_POSITION_SET_MISMATCH':!same(a.map(x=>x.slice(3,10)),b.map(x=>x.slice(3,10)))?'STORED_FINANCIAL_FIELDS_MISMATCH':'STORED_METADATA_MISMATCH';
+ assert.equal(classify(rows,clone(rows)),null);
+ for(let j=0;j<12;j++){
+  const changed=clone(rows);
+  changed[0][j]=typeof changed[0][j]==='number'?changed[0][j]+1:changed[0][j]+'X';
+  assert.equal(classify(changed,rows),previous(changed,rows),'field '+j);
+ }
+ const mixed=clone(rows);mixed[0][2]+='X';mixed.at(-1)[8]+=1;
+ assert.equal(classify(mixed,rows),'STORED_FINANCIAL_FIELDS_MISMATCH');
+ mixed.at(-1)[1]+='X';assert.equal(classify(mixed,rows),'STORED_POSITION_SET_MISMATCH');
+ assert.equal(classify(rows.slice(1),rows),'STORED_POSITION_SET_MISMATCH');
+ assert.equal(classify(rows,clone(rows)),null);
+});
+
+test('field mismatch counts classify once, preserve priority, and count only exact numeric fields',()=>{
+ const f=runtimeFixture(),classify=f.context._confirmedStoredAttributionMismatch734_,rows=clone(f.runtime.readForDevice(f.auth).rows).sort((a,b)=>a[1].localeCompare(b[1]));
+ const x=clone(rows),fields={};x[0][3]+=1;x[0][5]+=1;x[0][7]+=1;x[0][8]+=1;
+ assert.equal(classify(x,rows,fields),'STORED_FINANCIAL_FIELDS_MISMATCH');assert.deepEqual(fields,{0:1,2:1,4:1,5:1});
+ const pos={};x.at(-1)[1]+='X';assert.equal(classify(x,rows,pos),'STORED_POSITION_SET_MISMATCH');assert.deepEqual(pos,{});
+ const v=clone(f.runtime.readForDevice(f.auth)),page=clone(f.runtime.readAttributionHistory({...f.auth,checkpoint:v.checkpoint,offset:0,limit:30}));
+ for(const k of ['capture','prepare','calculate','compare'])assert.ok(Number.isSafeInteger(page.timingMs[k])&&page.timingMs[k]>=0);
+ assert.ok(page.history.every(r=>r.status==='STORED_FINANCIAL_FIELDS_MISMATCH'||!r.fieldCounts));
+});
+
+test('reviewed multi-date correction uses one snapshot commit, exact approved diff, unchanged source and durable backup lineage',()=>{
+ const f=runtimeFixture(),r=f.runtime,auth=f.auth;
+ let v=clone(r.readForDevice(auth));r.runForDevice({...auth,date:later,checkpoint:v.checkpoint});
+ const next=clone(f.bundle);next.generation=2;next.inputs.fx.revision='r2';
+ next.inputs.fx.data[0][2]=1500;next.inputs.fx.data[1][2]=3100;
+ next.inputs.fx.contentSha=hash(f.context._confirmedInputCanonical_(next.inputs.fx.data));r.publishInputs(next,f.source);
+ const before=clone(r.readForDevice(auth)),count=f.count(),dates=[later,date];
+ const preview=clone(r.previewHistoricalCorrection(auth,dates));
+ assert.deepEqual(preview.plan.dates,[date,later]);
+ assert.equal(preview.plan.rowCount,6);assert.equal(preview.plan.financialRows,2);
+ assert.equal(preview.plan.metadataOnlyRows,0);assert.equal(preview.plan.unchangedRows,4);
+ assert.equal(f.count(),count);
+ assert.throws(()=>r.previewHistoricalCorrection(auth,[prev]),/CORRECTION_MISSING_DATE/);
+ assert.throws(()=>r.previewHistoricalCorrection(auth,[date,date]),/CORRECTION_DATES/);
+ assert.throws(()=>r.applyHistoricalCorrection(auth,dates,hash('wrong'),()=>{throw Error('not called')}),/CORRECTION_STALE_PLAN/);
+ assert.throws(()=>r.applyHistoricalCorrection(auth,dates,preview.planSha,()=>false),/CORRECTION_APPROVAL/);
+ assert.equal(f.count(),count);
+ let approvals=0;
+ const result=clone(r.applyHistoricalCorrection(auth,dates,preview.planSha,(plan,sha)=>{
+  approvals++;assert.deepEqual(clone(plan),preview.plan);assert.equal(sha,preview.planSha);return true;
+ }));
+ assert.equal(approvals,1);assert.equal(f.count(),count+1);
+ assert.equal(result.readbackVerified,true);assert.equal(result.sourceUnchanged,true);
+ assert.equal(result.receipt.generation,before.checkpoint[1]+1);
+ assert.deepEqual(result.receipt.dates,[date,later]);assert.equal(result.receipt.afterDigest,preview.plan.afterDigest);
+ const after=clone(r.readForDevice(auth));assert.deepEqual(after.currentInput,before.currentInput);
+ assert.equal(byCode(after.rows.filter(x=>x[0]===date)).NVDA[7],18000);
+ assert.equal(byCode(after.rows.filter(x=>x[0]===later)).NVDA[7],558000);
+ assert.throws(()=>r.applyHistoricalCorrection(auth,dates,preview.planSha,()=>{throw Error('not called')}),/CORRECTION_UNCHANGED_DATE/);
+ const authority=f.context._makeConfirmedInputAuthority_(f.port,f.cfg),head=authority.inspect().head;
+ const archive=authority.exportBackup(f.seed,head);
+ const restored=f.context._openConfirmedPortableBackup_(archive,hash);
+ assert.equal(restored.snapshot.digest,result.receipt.afterDigest);assert.equal(restored.readOnly,true);
+ assert.equal(f.count(),count+1);
+});
+test('historical correction preserves unrelated dates and rejects stale source, authentication and invalid selection',()=>{
+ const f=runtimeFixture(),r=f.runtime,auth=f.auth;
+ const v=clone(r.readForDevice(auth));r.runForDevice({...auth,date:later,checkpoint:v.checkpoint});f.reviseFx();
+ const before=clone(r.readForDevice(auth)),unchanged=before.rows.filter(x=>x[0]===later),preview=clone(r.previewHistoricalCorrection(auth,[date]));
+ assert.throws(()=>r.previewHistoricalCorrection({...auth,credential:'bad'},[date]),/AUTH_DENIED/);
+ const beforeCount=f.count();
+ assert.throws(()=>r.applyHistoricalCorrection(auth,[date,later],preview.planSha,()=>{throw Error('not called')}),/CORRECTION_UNCHANGED_DATE/);
+ assert.equal(f.count(),beforeCount);
+ r.applyHistoricalCorrection(auth,[date],preview.planSha,()=>true);
+ assert.deepEqual(clone(r.readForDevice(auth)).rows.filter(x=>x[0]===later),unchanged);
+ assert.equal(f.count(),beforeCount+1);
+});
+
+test('canonical source day validation is invocation-local and repeated source dates do not repeat parsing',()=>{
+ let parses=0;
+ class CountDate extends Date{static parse(v){parses++;return Date.parse(v);}}
+ const sc=vm.createContext({Date:CountDate,get SpreadsheetApp(){throw Error('LIVE_SHEET_ACCESS');},get UrlFetchApp(){throw Error('LIVE_NETWORK_ACCESS');}});
+ vm.runInContext(load('independent-writer-gate')+'\n'+generated,sc);
+ const calc=sc._makeConfirmedFinancialCalculator_();
+ const f=fixture(),expected=clone(calc(f)),first=parses;
+ const repeated=clone(f);
+ repeated.inputs.closingPrices.push(...Array.from({length:1000},()=>f.inputs.closingPrices[0].slice()));
+ const unchanged=clone(repeated);
+ parses=0;
+ assert.deepEqual(clone(calc(repeated)),expected);
+ assert.deepEqual(repeated,unchanged);
+ assert.equal(parses,first,'each extra same-day quote has identical canonical date');
+ parses=0;assert.deepEqual(clone(calc(f)),expected);assert.equal(parses,first,'no cross-call date cache');
+ const validate=sc._makeConfirmedCanonicalDayValidator_();
+ parses=0;
+ assert.equal(validate('2024-02-29'),true);
+ for(let i=0;i<1000;i++)assert.equal(validate('2024-02-29'),true);
+ assert.equal(parses,1);
+ for(const v of ['2026-02-29','2026-02-30','2026-1-01','2026-13-01',null,123])assert.equal(validate(v),false);
+ const invalid=clone(f);invalid.inputs.closingPrices.push(['2026-02-30','005930','Domestic',120,'','KRX']);
+ assert.throws(()=>calc(invalid),/ROW_INVALID/);
+ const future=clone(f);future.inputs.closingPrices.push(['2026-12-12','005930','Domestic',120,'','KRX']);
+ assert.throws(()=>calc(future),/ROW_INVALID/);
+ const ledger=clone(f.inputs.ledger);
+ ledger.push(...Array.from({length:1000},(_,i)=>{const r=ledger[0].slice();r[13]='extra-'+i;return r;}));
+ parses=0;sc._validateConfirmedFinancialLedgerRows_(ledger,later,x=>{throw Error(x);});
+ assert.equal(parses,2);
+ const bad=ledger[0].slice();bad[13]='bad';bad[5]=-1;
+ assert.throws(()=>sc._validateConfirmedFinancialLedgerRows_(ledger.concat([bad]),later,x=>{throw Error(x);}),/ROW_INVALID/);
+});
+
+test('combined dashboard reuses verified latest-date batch result, with independent fallback and no writes',()=>{
+ const f=runtimeFixture(),r=f.runtime,base=clone(r.readDashboardForDevice(f.auth)),count=f.count();
+ const orig=f.context._makeConfirmedFinancialCalculator_;
+ const calls=[];let mode='normal';
+ f.context._makeConfirmedFinancialCalculator_=()=>{
+  const calc=orig();
+  return q=>{
+   const batch=Array.isArray(q.attributionDates);calls.push(batch?'batch':'single');
+   if(batch&&mode==='throw')throw Error('fixture batch failure');
+   const result=calc(q);
+   if(batch&&mode==='mismatch')result.history[0].result.rows[0][7]++;
+   return result;
+  };
+ };
+ const read=()=>clone(r.readDashboardWithHistoryForDevice(f.auth));
+ let x=read();
+ assert.deepEqual(calls,['batch']);
+ assert.deepEqual(x.view,base.view);assert.deepEqual(x.attribution,base.attribution);
+ assert.ok(!Object.hasOwn(x.firstHistory,'latest'));
+ calls.length=0;mode='throw';x=read();
+ assert.deepEqual(calls,['batch','single']);assert.deepEqual(x.attribution,base.attribution);
+ assert.deepEqual(x.view,base.view);assert.equal(x.firstHistory.history[0].reason,'CALCULATION_UNVERIFIED');
+ calls.length=0;mode='mismatch';x=read();
+ assert.deepEqual(calls,['batch','single']);assert.deepEqual(x.attribution,base.attribution);
+ assert.equal(x.firstHistory.history[0].reason,'STORED_FINANCIAL_FIELDS_MISMATCH');
+ calls.length=0;mode='normal';assert.throws(()=>r.readDashboardWithHistoryForDevice({...f.auth,credential:'invalid'}),/AUTH_DENIED/);
+ assert.deepEqual(calls,[]);assert.equal(f.count(),count);
+ f.reviseFx();calls.length=0;x=read();
+ assert.deepEqual(calls,['batch']);assert.equal(x.attribution,null);
+ assert.equal(x.firstHistory.history[0].status,'STORED_ROWS_NOT_REPRODUCED');
+});
+
+const midnight734='runPortfolioHistoricalBackfill0010',late734='runPortfolioHistoricalBackfill2240';
+test('734 midnight verifies current receipt under a fresh lock without repeating detached manifest work',()=>{
+ const f=entryFixture(),first=f.trigger(late734),before=f.count();
+ let reads=0,manifests=0;
+ const manifest=f.context._confirmedInputManifest_;
+ f.context._confirmedInputManifest_=(...args)=>{manifests++;return manifest(...args);};
+ f.setReadHook(()=>reads++);
+ const baseline=f.trigger(late734),full={reads,manifests};
+ reads=manifests=0;
+ const replay=f.trigger(midnight734);
+ assert.equal(replay.midnightReceiptOnly,true);
+ assert.deepEqual(replay.job,baseline.job);
+ assert.deepEqual(replay.job.receipt,first.job.receipt);
+ assert.equal(f.count(),before);
+ assert.equal(reads,full.reads);
+ assert.equal(manifests,full.manifests-1);
+ console.log('734 synthetic replay',full,{reads,manifests});
+});
+test('734 midnight recovers missed late job, exact source revision and uncertain return',()=>{
+ const f=entryFixture(),first=f.trigger(midnight734);
+ assert.equal(first.job.reused,false);
+ const n=f.count();
+ assert.equal(f.trigger(midnight734).midnightReceiptOnly,true);
+ assert.equal(f.count(),n);
+ f.reviseFx();
+ const revised=f.trigger(midnight734);
+ assert.equal(revised.job.reused,false);
+ assert.notEqual(revised.job.eventId,first.job.eventId);
+ assert.equal(f.trigger(midnight734).midnightReceiptOnly,true);
+});
+test('734 midnight rejects source drift during resolution and never treats stale hints as authority',()=>{
+ const f=entryFixture(),original=f.trigger(late734),n=f.count();
+ const resolve=f.io.resolveTarget;
+ f.io.resolveTarget=(...args)=>{f.reviseFx();return resolve(...args);};
+ assert.throws(()=>f.trigger(midnight734),/MIDNIGHT_RECEIPT_DRIFT/);
+ assert.equal(f.count(),n+1);
+ const g=entryFixture();g.trigger(late734);
+ const {view,hint}=g.runtime.readMidnightView(g.auth);
+ assert.throws(()=>g.runtime.runForHandler(midnight734,{...g.auth,date,targetVerified:true,
+  expectedSource:view.currentInput,checkpoint:view.checkpoint,midnightHint:{...hint,batchSha:hash('fake')}}),/MIDNIGHT_RECEIPT_DRIFT/);
+ assert.equal(original.job.receipt.dates[0],date);
+});
+test('734 midnight inventory gaps, duplicate clocks, changed rollback UID or writer overlap block replay',()=>{
+ for(const mode of ['missing','duplicate','recreated','overlap']){
+  const f=entryFixture();f.trigger(late734);
+  const n=f.count(),items=f.io.listOwnerTriggers(),t=items.find(x=>x.handler===midnight734);
+  if(mode==='missing')items.splice(items.indexOf(t),1);
+  if(mode==='duplicate')items.push({...t,uid:'duplicate'});
+  if(mode==='recreated')t.uid='restored-different';
+  if(mode==='overlap')f.control.activeLegacyWriters=1;
+  f.io.listOwnerTriggers=()=>items;
+  assert.throws(()=>f.trigger(midnight734),mode);
+  assert.equal(f.count(),n);
+ }
+});
+test('734 midnight watchdog queues a distinct observation after complete history',()=>{
+ const f=entryFixture();f.trigger(late734);f.trigger(midnight734);
+ assert.equal(f.observations(),0);
+ assert.equal(f.trigger('runPortfolioCloseWatchdog2030').calculationExecuted,false);
+ assert.equal(f.observations(),1);
+});
+test('734 midnight new year retains reviewed date, control transition blocks even current receipt',()=>{
+ const f=entryFixture(),first=f.trigger(late734);
+ f.io.now=()=>Date.parse('2027-01-01T00:30:00+09:00');
+ assert.deepEqual(f.trigger(midnight734).job.receipt.dates,[date]);
+ const resolve=f.io.resolveTarget;
+ f.io.resolveTarget=(...args)=>{f.control.writesOpen=false;return resolve(...args);};
+ const n=f.count();
+ assert.throws(()=>f.trigger(midnight734));
+ assert.equal(f.count(),n);
+ assert.equal(first.job.receipt.dates[0],date);
+});
+test('734 midnight backup priority defers work and next registered invocation resumes',()=>{
+ const f=entryFixture(),n=f.count();
+ f.io.scheduledBackupHoldReason=()=> 'BACKUP_IN_PROGRESS';
+ assert.equal(f.trigger(midnight734).calculationExecuted,false);
+ assert.equal(f.count(),n);
+ f.io.scheduledBackupHoldReason=()=>null;
+ assert.equal(f.trigger(midnight734).job.reused,false);
+});
+test('734 midnight reduced plans and lost creation response cannot authorize another installation',()=>{
+ const ctx=vm.createContext({});
+ vm.runInContext(load('confirmed-input-manifest')+'\n'+load('confirmed-regular-operations')+
+  '\nthis.plan=CONFIRMED_REGULAR_SCHEDULES_.concat({handler:"runConfirmedPortableBackup2230",hour:22,minute:30});',ctx);
+ const full=clone(ctx.plan),actual=[],cfg={triggers:{}};
+ let plan=full.filter(x=>x.handler!==midnight734),calls=0;
+ const install=()=>ctx._installConfirmedRegularSchedules_(cfg,{withVerifiedReadFence:fn=>fn(),
+  readScheduleApproval:()=>({plan,backupEnabled:true})},{inventory:()=>actual,create(row){
+   const t={handler:row.handler,eventType:'CLOCK',uid:'uid-'+(++calls),source:''};actual.push(t);
+   if(calls===3)throw Error('LOST_RESPONSE');
+   return t;
+  }});
+ assert.equal(full.length,8);
+ assert.throws(install,/NOT_EMPTY_OR_APPROVED/);
+ assert.equal(calls,0);
+ plan=full;
+ assert.throws(install,/LOST_RESPONSE/);
+ assert.throws(install,/NOT_EMPTY_OR_APPROVED/);
+ assert.equal(calls,3);
+ assert.deepEqual(cfg.triggers,{});
+});
+
+function midnightProbe734(f){
+ const candidate={date,source:f.source,confirmed:true,readinessSha:hash('synthetic-verified-readiness')};
+ f.io.historyCandidate=binding=>({candidate:clone(candidate),confirm:source=>f.io.resolveTarget(binding,null,source)});
+ return candidate;
+}
+function isolated734(file,name){
+ const src=load(file),start=src.indexOf('function '+name+'(');
+ assert.ok(start>=0);
+ return src.slice(start,src.indexOf('\n}',start)+2);
+}
+test('734 absorption authenticated exact readback avoids second object pair and preserves recovery proof',()=>{
+ const f=entryFixture(),prior=f.trigger(late734),n=f.count();
+ const measure=()=>{
+  let objects=0;
+  f.setReadHook(()=>objects++);
+  f.stats.reset();
+  const result=f.trigger(midnight734);
+  return {result,cost:{objects,...f.stats.get()}};
+ };
+ const baseline=measure();
+ midnightProbe734(f);
+ const fast=measure();
+ console.log('734 midnight one invocation',baseline.cost,fast.cost);
+ assert.equal(baseline.cost.objects,4);assert.equal(fast.cost.objects,2);
+ assert.ok(fast.cost.hashes<baseline.cost.hashes);
+ assert.equal(fast.result.calculationExecuted,false);
+ assert.deepEqual(fast.result.job,baseline.result.job);
+ assert.equal(f.count(),n);
+ const proof=vm.runInNewContext('('+isolated734('confirmed-installation-entry','_confirmedScheduledRecoveryProof734_')+')');
+ assert.equal(proof(midnight734,fast.result).batchSha,prior.job.receipt.batchSha);
+ assert.equal(proof(late734,fast.result),null);
+ assert.equal(proof(midnight734,{...fast.result,job:{...fast.result.job,reused:false}}),null);
+});
+test('734 absorption rejects pending, drift, expiry and forged auth, retries a missing late close once',()=>{
+ for(const mode of ['pending','drift','expired','changed','auth','miss','stale']){
+  const f=entryFixture(),candidate=midnightProbe734(f);
+  if(mode!=='miss')f.trigger(late734);
+  const n=f.count(),resolve=f.io.resolveTarget;
+  if(mode==='miss'){
+   assert.equal(f.trigger(midnight734).job.reused,false);
+   assert.equal(f.trigger(midnight734).calculationExecuted,false);
+   assert.equal(f.count(),n+1);continue;
+  }
+  if(mode==='stale'){
+   f.reviseFx();assert.equal(f.trigger(midnight734).job.reused,false);continue;
+  }
+  if(mode==='pending')f.port.getPending=()=>({revision:99});
+  if(mode==='auth')f.io.readOwnerCredential=()=> 'bad';
+  if(mode==='changed')candidate.readinessSha=hash('other');
+  if(mode==='drift')f.io.resolveTarget=(...args)=>{f.reviseFx();return resolve(...args);};
+  if(mode==='expired')f.io.resolveTarget=()=>{throw Error('CONFIRMED_PORT_READINESS');};
+  assert.throws(()=>f.trigger(midnight734),/PENDING|DRIFT|READINESS|AUTH_DENIED/);
+  assert.equal(f.count(),n+Number(mode==='drift'));
+ }
+});
+test('734 absorption six-route refresh can contain a distinct midnight date, hourly queue can preempt it',()=>{
+ const f=entryFixture(true),hour='runPendingTradeSnapshotRebuild';
+ const handlers=[hour,late734,midnight734,'runDailyPortfolioClose1900','runPortfolioMorningKrxBackfill0845','runPortfolioCloseBackfill2210'];
+ const cfg={triggers:Object.fromEntries(handlers.map(h=>[h,{}]))};
+ const entries=[...handlers,'DEVICE'].map(route=>({route,date:route===midnight734?date:prev,source:f.source,
+  confirmed:true,readinessSha:hash(route)}));
+ vm.runInContext(isolated734('confirmed-installed-owner-ports','_ownerCheckCurrentReadiness734_'),f.context);
+ assert.equal(f.context._ownerCheckCurrentReadiness734_({entries},f.source,cfg,100).usableCount,7);
+ const seen=[];
+ f.io.resolveTarget=route=>{seen.push(route.handler);return entries.find(e=>e.route===route.handler);};
+ f.trigger(late734);seen.length=0;
+ f.io.nextObservation=()=>({runId:'waiting',source:f.source,dates:[prev]});
+ f.io.completeObservation=()=>({completed:true});
+ assert.equal(f.trigger(hour).observation.completed,true);
+ assert.deepEqual(seen,[]);
+ assert.equal(f.trigger(midnight734).job.receipt.dates[0],date);
+});
+test('734 absorption backup collision and lost result recover without double publication on next eligible history clock',()=>{
+ const f=entryFixture(),n=f.count();
+ midnightProbe734(f);
+ f.io.scheduledBackupHoldReason=()=> 'BACKUP_IN_PROGRESS';
+ assert.equal(f.trigger(late734).calculationExecuted,false);
+ assert.equal(f.count(),n);
+ f.io.scheduledBackupHoldReason=()=>null;
+ f.trigger(midnight734);
+ const replay=f.trigger(midnight734);
+ assert.equal(replay.outcome,'MIDNIGHT_CURRENT_RECEIPT');
+ assert.equal(f.count(),n+1);
+ const current=f.runtime.readForDevice(f.auth);
+ assert.equal(current.checkpoint[1],replay.job.receipt.generation);
+});
+
+test('734 overnight registered wrapper keeps 23:10 maintenance and separates receipt-only proof by clock',()=>{
+ for(const scenario of ['early','new','pending','backup','lost','expired','late-timeout']){
+  const f=entryFixture(),c=f.context,events=[],steps=[];
+  const ready=midnightProbe734(f);
+  let at=Date.parse('2026-12-31T23:10:00+09:00');
+  c.Date=class extends Date{static now(){return at;}};
+  c.console={info:s=>events.push(JSON.parse(s)),log:s=>events.push(JSON.parse(s))};
+  vm.runInContext(load('confirmed-installation-entry'),c);
+  c._confirmedInstalledEntry_=()=>f.entry;
+  c._ownerMaintainRollingDomesticPlanGas734_=n=>{steps.push(n);return {outcome:'UNCHANGED'};};
+  c._ownerAdvanceDec18PlanGas734_=()=>{steps.push('pilot');return {outcome:'UNCHANGED'};};
+  c._ownerControlRecordGasEnv1680_=undefined;
+  const clock=h=>clone(c[h]({triggerUid:f.io.listOwnerTriggers().find(x=>x.handler===h).uid}));
+  if(scenario!=='lost'&&scenario!=='backup'&&scenario!=='late-timeout')f.trigger('runDailyPortfolioClose1900');
+  const before=f.count();
+  let reads=0;f.setReadHook(()=>reads++);
+  if(scenario==='backup')f.io.scheduledBackupHoldReason=()=> 'BACKUP_IN_PROGRESS';
+  if(scenario==='late-timeout')f.io.withScheduledExecutionLease=()=>{throw Error('OWNER_STAGE_BUSY');};
+  if(scenario==='late-timeout'){
+   assert.throws(()=>clock(late734),/OWNER_STAGE_BUSY/);
+   delete f.io.withScheduledExecutionLease;
+  }else{
+   const late=clock(late734);
+   if(scenario!=='backup'){
+    assert.deepEqual(steps,[late734,'pilot']);
+    if(scenario!=='lost'){
+     assert.equal(late.outcome,'HISTORY_CURRENT_RECEIPT');assert.equal(late.calculationExecuted,false);
+     assert.equal(reads,2);
+     assert.equal(c._confirmedScheduledRecoveryProof734_(midnight734,late),null);
+     assert.equal(c._confirmedScheduledRecoveryProof734_(late734,late).receiptIsCurrent,true);
+    }
+   }
+  }
+  delete f.io.scheduledBackupHoldReason;
+  if(scenario==='new'||scenario==='pending'){
+   f.reviseFx();ready.source=clone(f.runtime.readForDevice(f.auth).currentInput);
+  }
+  at=Date.parse('2027-01-01T00:30:00+09:00');
+  const count=steps.length;
+  if(scenario==='pending'){
+   const get=f.port.getPending;f.port.getPending=()=>({revision:99});
+   assert.throws(()=>clock(midnight734),/MIDNIGHT_PENDING/);
+   f.port.getPending=get;
+   at+=29*60000;
+   c._ownerExecuteJointScheduledCashGas734_=()=>({outcome:"ALREADY_VERIFIED"});
+   c._ownerRunScheduledKmbFxGas734_=undefined;
+   assert.equal(clock('runPendingTradeSnapshotRebuild').job.reused,false);
+  }else if(scenario==='expired'){
+   f.io.resolveTarget=()=>{throw Error('CONFIRMED_PORT_READINESS');};
+   assert.throws(()=>clock(midnight734),/READINESS/);assert.equal(f.count(),before);continue;
+  }else{
+   const result=clock(midnight734);
+   assert.equal(steps.length,count);
+   assert.equal(result.job.reused,['early','lost'].includes(scenario));
+  }
+  const view=f.runtime.readForDevice(f.auth);
+  assert.equal(f.count()-before,scenario==='early'?0:['new','pending'].includes(scenario)?2:1);
+  assert.equal(view.lastCommitInputMatchesCurrent,true);
+  assert.equal(view.checkpoint[2],hash(JSON.stringify(view.rows)));
+ }
+});
+
+test('734 overnight actual builder has no hourly minute pin; jitter or backup can exhaust replacement coverage',()=>{
+ const built=[],inventory=[],cfg={triggers:{}};
+ let config;
+ const c=vm.createContext({
+  PropertiesService:{getScriptProperties:()=>({setProperty(k,v){config=v;},getProperty:()=>config})},
+  ScriptApp:{getProjectTriggers:()=>inventory,newTrigger(handler){
+   const row={handler};
+   return {timeBased(){return this;},everyHours(n){row.everyHours=n;return this;},
+    everyDays(n){assert.equal(n,1);return this;},inTimezone(t){assert.equal(t,'Asia/Seoul');return this;},
+    atHour(n){row.hour=n;return this;},nearMinute(n){row.minute=n;return this;},
+    create(){const uid='clock-'+built.length;
+     const t={getUniqueId:()=>uid,getHandlerFunction:()=>handler,getEventType:()=> 'CLOCK',getTriggerSourceId:()=>null};
+     built.push(row);inventory.push(t);return t;}
+   };
+  }}
+ });
+ vm.runInContext([load('confirmed-input-manifest'),load('trigger-binding'),load('confirmed-regular-operations'),
+  isolated734('confirmed-installation-entry','_confirmedInstalledRegisterSchedules_'),
+  isolated734('confirmed-installed-owner-ports','_ownerCheckScheduleInventory1680_'),
+  'this.plan=CONFIRMED_REGULAR_SCHEDULES_.concat({handler:"runConfirmedPortableBackup2230",hour:22,minute:30});'].join('\n'),c);
+ c._confirmedInstalledPorts_=()=>({cfg,ownerIo:{withVerifiedReadFence:fn=>fn(),readScheduleApproval:()=>({plan:c.plan,backupEnabled:true})}});
+ assert.equal(c._confirmedInstalledRegisterSchedules_().installed,8);
+ const actual=c._snapshotGasOwnerTriggerInventory_(),saved=JSON.parse(config);
+ assert.equal(c._ownerCheckScheduleInventory1680_(saved,actual,c.plan).installed,8);
+ assert.deepEqual(built[0],{handler:'runPendingTradeSnapshotRebuild',everyHours:1});
+ assert.equal(built.find(x=>x.handler===midnight734).minute,30);
+ for(const changed of [actual.slice(1),actual.concat(actual[0]),actual.map((x,i)=>i?x:{...x,uid:'replacement'})])
+  assert.throws(()=>c._ownerCheckScheduleInventory1680_(saved,changed,c.plan),/INVENTORY/);
+ assert.throws(()=>c._confirmedInstalledRegisterSchedules_(),/NOT_EMPTY_OR_APPROVED/);
+ assert.equal(built.length,8);
+ // Counterexample only. Minutes since midnight. Not a GAS delivery SLA.
+ const eligible=(at,arrival,expiry)=>at>=arrival&&at<expiry;
+ const phases=Array.from({length:31},(_,i)=>15+i);
+ assert.equal(phases.filter(m=>eligible(m,-40,45)).length,30);
+ assert.equal(eligible(59,-40,45),false);
+ assert.equal(eligible(30,-40,45),true);
+ assert.equal(eligible(15,20,45),false);
+ assert.ok(phases.every(m=>m>=9&&m<=51)); // 22:xx would collide with backup guard
 });

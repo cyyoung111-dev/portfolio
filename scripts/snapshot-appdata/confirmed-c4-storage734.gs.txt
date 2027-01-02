@@ -1,0 +1,514 @@
+// C4 physical storage port candidate. No provider calls until invoked by
+// explicitly wired, authorized private runtime. No delete/update operation.
+function _makeC4Storage734_(io,cfg){
+ const fail=k=>{throw Error('C4_STORAGE_'+k);},ok=(x,k)=>{if(!x)fail(k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
+ const version=x=>typeof x==='string'&&/^[0-9]{1,32}$/.test(x);
+ const methods=['hash','getMetadata','readBytes','findExact','findBatch','create','readProofs','commitProof'];
+ ok(cfg&&/^[A-Za-z0-9_-]{12,80}$/.test(cfg.epoch)&&id(cfg.externalFolderId)&&io&&methods.every(k=>typeof io[k]==='function'),'PORT');
+ const allowed=new Set(['ledger','nav','fundUnits','closingPrices','fx','referenceData','opening','evaluation','display','monthCommit','navGroup','raw','sourceReceipt','navIndexMonth','snapshotRows','snapshotJournal','mutationJournal','migrationManifest','backupQueue','backupProofPage','backupReceipt','monthSummary','rawPack','rawReceiptSet']);
+ function name(r){
+  ok(r&&allowed.has(r.kind)&&hex(r.sha),'REF');return 'portfolio-c4-'+cfg.epoch+'-'+r.kind+'-'+r.sha+'.json';
+ }
+ function checkText(r,text){
+  ok(typeof text==='string'&&io.hash(text)===r.sha,'HASH');
+  const x=JSON.parse(text);ok(x.epoch===cfg.epoch&&x.kind===r.kind&&c(x)===text,'ENVELOPE');
+  return text;
+ }
+ // The exact expected canonical text was already verified. Equality with
+ // the independently fetched logical bytes proves the same SHA and envelope
+ // without hashing/serializing the identical payload a second time.
+ function exactReadback(r,expected,id){
+  const actual=io.readBytes(id);
+  if(actual!==expected){checkText(r,actual);fail('READBACK_MISMATCH');}
+  return actual;
+ }
+ let folderChecked=false,cacheBytes=0; // invocation-local only; never durable permission cache
+ const cache=new Map(),externalCache=new Map(),cacheMax=Number.isSafeInteger(cfg.cacheReadBytes)?Math.min(2000000,Math.max(0,cfg.cacheReadBytes)):0;
+ function beginInvocation(){staged.clear();folderChecked=false;cacheBytes=0;cache.clear();externalCache.clear();}
+ function keep(r,text){if(!cacheMax||cache.has(r.sha)||cache.size+externalCache.size>=16||cacheBytes+text.length>cacheMax)return;cache.set(r.sha,{ref:r,text});cacheBytes+=text.length;}
+ function folder(){
+  if(folderChecked)return;
+  const f=io.getMetadata(cfg.externalFolderId);
+  ok(f&&f.id===cfg.externalFolderId&&f.mimeType==='application/vnd.google-apps.folder'&&f.ownedByMe===true&&f.shared===false&&f.trashed===false&&Array.isArray(f.spaces)&&f.spaces.includes('drive'),'FOLDER');
+  folderChecked=true;
+ }
+ function meta(f,r,external,expectedId){
+  ok(f&&id(f.id)&&(!expectedId||f.id===expectedId)&&f.name===name(r)&&f.trashed===false&&Array.isArray(f.spaces),'METADATA');
+  if(external){
+   folder();ok(f.ownedByMe===true&&f.shared===false&&f.spaces.includes('drive')&&
+    Array.isArray(f.parents)&&f.parents.length===1&&f.parents[0]===cfg.externalFolderId&&version(f.version),'EXTERNAL_SCOPE');
+  }else ok(f.spaces.includes('appDataFolder'),'LOCAL_SCOPE');
+  return f;
+ }
+ function find(r,external){
+  if(external)folder();const list=io.findExact(name(r),external?cfg.externalFolderId:'appDataFolder');
+  ok(list&&list.complete===true&&Array.isArray(list.files)&&list.files.length<=1,'AMBIGUOUS');
+  return list.files.length?meta(list.files[0],r,external):null;
+ }
+ function readLocal(r,fresh=false){
+  ok(id(r?.id),'DIRECT_ID_REQUIRED');
+  if(io.verifyBound)io.verifyBound(name(r),r);
+  const hit=cache.get(r.sha);
+  if(!fresh&&hit){ok(same(hit.ref,r),'CACHE_REFERENCE');return hit.text;}
+  const f=meta(io.getMetadata(r.id),r,false,r.id);
+  const text=checkText(r,io.readBytes(f.id));keep(r,text);return text;
+ }
+ function ensureLocal(r,text){
+  checkText(r,text);let f=find(r,false);
+  if(!f)f=meta(io.create(name(r),text,'appDataFolder'),r,false);
+  const physical={kind:r.kind,sha:r.sha,id:f.id},stored=exactReadback(physical,text,f.id);
+  keep(physical,stored);
+  ok(stored===text,'LOCAL_READBACK');return {ref:physical,text:stored,verified:true};
+ }
+ function proofFor(r,p){
+  return p&&same(p.ref,r)&&id(p.externalId)&&p.folder===cfg.externalFolderId&&version(p.version)&&p.sha===r.sha;
+ }
+ let staged=new Map();
+ function verifyExternalBatch(refs,prepare=false){
+  staged.clear();
+  ok(Array.isArray(refs)&&refs.length<=16&&new Set(refs.map(r=>r.sha)).size===refs.length,'BATCH');
+  if(!refs.length)return [];
+  const proofs=io.readProofs(refs);
+  ok(Array.isArray(proofs),'PROOF_INDEX');
+  const known=refs.map(r=>({r,p:proofs.find(x=>proofFor(r,x))})).filter(x=>x.p);
+  if(!known.length&&!prepare)return [];
+  const targets=prepare?refs:known.map(x=>x.r);
+  folder();const result=io.findBatch(targets.map(name),cfg.externalFolderId);
+  ok(result&&result.complete===true&&Array.isArray(result.files),'BATCH_INCOMPLETE');
+  const byName=new Map();for(const f of result.files){
+   ok(targets.some(x=>name(x)===f.name)&&!byName.has(f.name),'AMBIGUOUS');byName.set(f.name,f);
+  }
+  if(prepare)for(const r of refs)staged.set(name(r),byName.get(name(r))??null);
+  const stable=[];
+  for(const {r,p} of known){
+   const f=byName.get(name(r));if(!f)continue;
+   meta(f,r,true,p.externalId);
+   if(f.version===p.version){stable.push(r);staged.delete(name(r));}
+  }
+  return stable;
+ }
+ // The locators came from an independently verified immutable archive index.
+ // Recheck the exact physical versions in bounded metadata batches only.
+ function verifyExternalVersions(refs){
+  ok(Array.isArray(refs)&&refs.length>0&&refs.length<=16&&new Set(refs.map(name)).size===refs.length&&
+    new Set(refs.map(r=>r.externalId)).size===refs.length&&refs.every(r=>id(r.externalId)&&version(r.externalVersion)),'VERSION_REFS');
+  folder();const result=io.findBatch(refs.map(name),cfg.externalFolderId);
+  ok(result?.complete===true&&Array.isArray(result.files)&&result.files.length===refs.length,'VERSION_BATCH');
+  const found=new Map();for(const f of result.files){ok(!found.has(f.name),'AMBIGUOUS');found.set(f.name,f);}
+  for(const r of refs){const f=meta(found.get(name(r)),r,true,r.externalId);ok(f.version===r.externalVersion,'VERSION_OR_BYTES_DRIFT');}
+  return true;
+ }
+ function ensureExternal(r,text){
+  checkText(r,text);const key=name(r);let f=staged.has(key)?staged.get(key):find(r,true);staged.delete(key);
+  if(!f)f=meta(io.create(name(r),text,cfg.externalFolderId),r,true);
+  // A version certificate is acquired only from bytes read between equal
+  // exact metadata versions, under the same private folder/ownership scope.
+  // find/create response already contains the full exact scope/version.
+  // It is the first observation; the post-byte metadata is independent.
+  const before=meta(f,r,true,f.id),stored=exactReadback(r,text,f.id);
+  const after=meta(io.getMetadata(f.id),r,true,f.id);
+  ok(stored===text&&before.version===after.version,'VERSION_OR_BYTES_DRIFT');
+  const proof={ref:r,folder:cfg.externalFolderId,externalId:f.id,version:after.version,sha:r.sha};
+  if(io.verifyPublication)ok(io.verifyPublication()===true,'PUBLICATION_FENCED');
+  ok(io.commitProof(proof)===true,'PROOF_SAVE');
+  return {ref:r,text:stored,verified:true,externalId:f.id,externalVersion:after.version};
+ }
+ // Stage exact names once, write/read exact bytes one at a time, then
+ // validate every post-read version in a single complete metadata query.
+ function ensureExternalBatch(pairs,canWrite=()=>true){
+  ok(Array.isArray(pairs)&&pairs.length<=16&&new Set(pairs.map(x=>name(x.ref))).size===pairs.length,'BATCH_WRITE');
+  ok(typeof canWrite==='function'&&canWrite(),'WRITE_SCOPE');
+  if(pairs.length<2)return pairs.map(x=>ensureExternal(x.ref,x.text));
+  folder();
+  for(const x of pairs)checkText(x.ref,x.text);
+  const missing=pairs.filter(x=>!staged.has(name(x.ref)));
+  function query(xs){
+   const names=xs.map(x=>name(x.ref)),q=io.findBatch(names,cfg.externalFolderId),m=new Map();
+   ok(q&&q.complete===true&&Array.isArray(q.files),'BATCH_INCOMPLETE');
+   for(const f of q.files){ok(names.includes(f.name)&&!m.has(f.name),'AMBIGUOUS');m.set(f.name,f);}
+   return m;
+  }
+  if(missing.length){
+   const found=query(missing);
+   for(const x of missing)staged.set(name(x.ref),found.get(name(x.ref))??null);
+  }
+  const checked=pairs.map(x=>{
+   ok(canWrite(),'WRITE_SCOPE');
+   const r=x.ref,key=name(r);let f=staged.get(key);staged.delete(key);
+   if(!f)f=meta(io.create(key,x.text,cfg.externalFolderId),r,true);
+   const before=meta(f,r,true,f.id),stored=exactReadback(r,x.text,before.id);
+   ok(stored===x.text,'EXTERNAL_READBACK');
+   return {...x,before};
+  });
+  ok(canWrite(),'WRITE_SCOPE');
+  const after=query(pairs);
+  const proofs=checked.map(x=>{
+   const f=meta(after.get(name(x.ref)),x.ref,true,x.before.id);
+   ok(f.version===x.before.version,'VERSION_OR_BYTES_DRIFT');
+   return {ref:x.ref,folder:cfg.externalFolderId,externalId:f.id,version:f.version,sha:x.ref.sha};
+  });
+  // No control/receipt ACK and no proof publication until all readbacks and
+  // scopes pass. A lost response is reconciled by exact-name next invocation.
+  ok(canWrite(),'WRITE_SCOPE');
+  for(const proof of proofs){
+   if(io.verifyPublication)ok(io.verifyPublication()===true,'PUBLICATION_FENCED');
+   ok(io.commitProof(proof)===true,'PROOF_SAVE');
+  }
+  return checked.map((x,i)=>({ref:x.ref,text:x.text,verified:true,externalId:proofs[i].externalId,externalVersion:proofs[i].version}));
+ }
+ function readExternal(r){
+  // Recovery is independent of local IDs and the primary proof index.
+  // Exact-name lookup is a recovery cost, never the ordinary hot path.
+  const hit=externalCache.get(r.sha);
+  if(hit){
+   ok(hit.kind===r.kind&&(!r.externalId||hit.id===r.externalId),'CACHE_REFERENCE');
+   // Fresh metadata check on every reuse, never a durable authorization cache.
+   // If exact version changed, reread data (or fail for a pinned version).
+   const current=meta(io.getMetadata(hit.id),r,true,hit.id);
+   ok(r.externalVersion===undefined||r.externalVersion===current.version,'VERSION_OR_BYTES_DRIFT');
+   if(current.version===hit.version)return hit.text;
+   externalCache.delete(r.sha);cacheBytes-=hit.text.length;
+  }
+  const f=id(r.externalId)?meta(io.getMetadata(r.externalId),r,true,r.externalId):find(r,true);ok(f,'EXTERNAL_MISSING');
+  const before=meta(f,r,true,f.id),text=checkText(r,io.readBytes(f.id));
+  const after=meta(io.getMetadata(f.id),r,true,f.id);
+  ok(before.version===after.version&&(r.externalVersion===undefined||r.externalVersion===after.version),'VERSION_OR_BYTES_DRIFT');
+  if(cacheMax&&cache.size+externalCache.size<16&&cacheBytes+text.length<=cacheMax){
+   externalCache.set(r.sha,{kind:r.kind,id:after.id,version:after.version,text});cacheBytes+=text.length;
+  }
+  return text;
+ }
+ return {beginInvocation,readLocal,ensureLocal,verifyExternalBatch,verifyExternalVersions,ensureExternal,ensureExternalBatch,readExternal};
+}
+// Candidate GAS transport (same existing appdata/file scopes, no new OAuth
+// grants or triggers). Construction checks exact private project identity.
+// Do not call this on live storage before separate review and approval.
+function _makeC4GasStorageTransport734_(cfg,proofPort){
+ if(!cfg||ScriptApp.getScriptId()!==cfg.projectId||!proofPort||typeof proofPort.readProofs!=='function'||typeof proofPort.commitProof!=='function')
+  throw Error('C4_STORAGE_WRONG_PROJECT');
+ const fields='id,name,mimeType,parents,ownedByMe,shared,trashed,spaces,version';
+ const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8).map(b=>('0'+((b+256)%256).toString(16)).slice(-2)).join('');
+ const safeName=n=>typeof n==='string'&&/^portfolio-c4-[A-Za-z0-9_-]+\.json$/.test(n);
+ function list(names,parent){
+  if(!Array.isArray(names)||!names.length||names.length>16||!names.every(safeName))throw Error('C4_STORAGE_QUERY');
+  const app=parent==='appDataFolder';
+  if(!app&&parent!==cfg.externalFolderId)throw Error('C4_STORAGE_SCOPE');
+  const q='trashed = false and ('+names.map(n=>"name = '"+n+"'").join(' or ')+')'+(app?'':" and '"+parent+"' in parents");
+  const x=Drive.Files.list({spaces:app?'appDataFolder':'drive',q,pageSize:100,fields:'nextPageToken,incompleteSearch,files('+fields+')'});
+  return {complete:!x.nextPageToken&&!x.incompleteSearch,files:x.files||[]};
+ }
+ const signed=b=>b.map(x=>x>127?x-256:x);
+ const wire=_c41Wire734_({bytes:t=>Utilities.newBlob(t).getBytes(),text:b=>Utilities.newBlob(signed(b)).getDataAsString('UTF-8'),
+  gzip:b=>Utilities.gzip(Utilities.newBlob(signed(b))).getBytes(),
+  ungzip:b=>Utilities.ungzip(Utilities.newBlob(signed(b),'application/x-gzip')).getBytes()});
+ const meta=id=>Drive.Files.get(id,{fields});
+ function read(id){
+   if(!/^[A-Za-z0-9_-]{15,180}$/.test(id))throw Error('C4_STORAGE_ID');
+   const x=UrlFetchApp.fetch('https://www.googleapis.com/drive/v3/files/'+id+'?alt=media',{
+    method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},followRedirects:false,muteHttpExceptions:true});
+   if(x.getResponseCode()!==200)throw Error('C4_STORAGE_READ');
+   return wire.unpack(x.getContent());
+ }
+ const ids=cfg.idBinding===undefined?null:_c46IdStore734_(cfg,proofPort,{hash,list,meta,read,fields});
+ function search(ns,p,reconcile=false){
+  if(ids?.direct&&ns.length===1)return ids.direct(ns[0],p,reconcile);
+  const q=list(ns,p);
+  return ids?ids.verifyList(q,ns,p,reconcile):q;
+ }
+ return {hash,getMetadata:meta,...(ids?{verifyBound:ids.verifyBound,verifyPublication:()=>proofPort.beforeCreate(cfg.externalFolderId)===true}:{}),
+  readBytes(id){const t=read(id);return ids?ids.read(id,t):t},
+  findExact:(n,p)=>search([n],p,n.includes('-attempt-')),findBatch:(ns,p)=>search(ns,p),
+  findCapture:(n,p)=>search([n],p,true),
+  create(n,text,p){
+   if(!safeName(n)||(p!=='appDataFolder'&&p!==cfg.externalFolderId))throw Error('C4_STORAGE_SCOPE');
+   const body=cfg.binary===true?signed(wire.pack(text)):text;
+   const mime=typeof body==='string'||body[0]===123?'application/json':'application/octet-stream';
+   const blob=Utilities.newBlob(body,mime,n);
+   // The name lookup and encoding can outlive the invocation that started
+   // them. Do not dispatch a new create under a superseded run.
+   if(proofPort.beforeCreate&&proofPort.beforeCreate(p)!==true)throw Error('C46_CREATE_FENCED');
+   if(ids)return ids.create(n,text,p,blob,mime);
+   return Drive.Files.create({name:n,parents:[p],mimeType:mime},blob,{fields});
+  },readProofs:proofPort.readProofs,commitProof:proofPort.commitProof};
+}
+
+// Physical codec only. Canonical identity and exact RAW checks remain above
+// this boundary. Small/incompressible blocks stay literal. Bound each gzip
+// member BEFORE Utilities.ungzip (which has no output-limit argument).
+function _c41Wire734_(codec){
+ const max=2000000,block=8192,magic=[67,52,49,1],unsigned=b=>Array.from(b,x=>x&255);
+ const ok=x=>{if(!x)throw Error('C41_WIRE');};
+ function pack(text){
+  const src=unsigned(codec.bytes(text));ok(src.length<=max);
+  if(src.length<1024)return src;
+  const out=magic.concat([src.length>>>16,(src.length>>>8)&255,src.length&255]);
+  function append(b){
+   const z=unsigned(codec.gzip(b));
+   if(z.length>1600&&b.length>2048&&z.length<b.length*.9){
+    const mid=Math.floor(b.length/2);append(b.slice(0,mid));append(b.slice(mid));return;
+   }
+   const use=z.length<=1600&&z.length<b.length*.9,v=use?z:b;
+   out.push(use?1:0,b.length>>8,b.length&255,v.length>>8,v.length&255,...v);
+  }
+  for(let i=0;i<src.length;i+=block)append(src.slice(i,i+block));
+  return out.length<src.length*.9?out:src;
+ }
+ function unpack(input){
+  ok(input&&input.length>0&&input.length<=max);
+  const b=unsigned(input);
+  const exact=raw=>{
+   const text=codec.text(raw),encoded=codec.bytes(text);
+   ok(encoded.length===raw.length&&raw.every((v,i)=>v===(encoded[i]&255)));
+   return text;
+  };
+  if(b[0]===123)return exact(b);
+  ok(magic.every((v,i)=>b[i]===v));
+  const size=b[4]*65536+b[5]*256+b[6],out=[];
+  ok(size>=1024&&size<=max);
+  for(let i=7;i<b.length;){
+   const mode=b[i++],n=b[i++]*256+b[i++],len=b[i++]*256+b[i++];
+   ok(n>0&&n<=block&&out.length+n<=size&&len>0&&i+len<=b.length&&
+     ((mode===0&&len===n)||(mode===1&&len<=1600&&len<n)));
+   const v=b.slice(i,i+len);i+=len;
+   if(mode)ok(v[0]===31&&v[1]===139&&v.at(-4)+256*v.at(-3)===n&&!v.at(-2)&&!v.at(-1));
+   const decoded=mode?unsigned(codec.ungzip(v)):v;ok(decoded.length===n);out.push(...decoded);
+  }
+  ok(out.length===size);return exact(out);
+ }
+ return {pack,unpack};
+}
+
+// Durable name -> (canonical SHA, preallocated Drive ID, creating generation).
+// The parent and namespace are part of the key. No unseeded creation, deletion
+// or name-only import. The owner must pin the verified seed in the release.
+function _c46IdStore734_(cfg,port,io){
+ const c=_confirmedInputCanonical_,hash=io.hash,h=x=>hash(c(x)),a='appDataFolder',rule=cfg.idBinding;
+ const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const ok=(v,k)=>{if(!v)throw Error('C46_ID_'+k)};
+ ok(rule?.schema==='C46_FIXED_ID_V2'&&hex(rule.seedSha)&&typeof port.generation==='function'&&typeof port.beforeCreate==='function','CONFIG');
+ const props=PropertiesService.getScriptProperties(),namespace=h([rule.schema,cfg.projectId,cfg.epoch,cfg.externalFolderId,rule.seedSha]);
+ const pools=port.idPool??(port.idPool={drive:[],appDataFolder:[],seen:new Set()});
+ const pages=new Map(),expected=new Map(),key=(p,n)=>h([namespace,p,n]);
+ const prop=b=>'portfolio_c46_ids_'+namespace+'_'+b;
+ function check(p){ok((p===a||p===cfg.externalFolderId)&&port.beforeCreate(p)===true,'FENCED')}
+ function mint(p){
+  check(p);
+  const space=p===a?a:'drive',pool=pools[space];
+  if(!pool.length){
+   const out=Drive.Files.generateIds({space,count:16,type:'files'});
+   ok(Array.isArray(out?.ids)&&out.ids.length>0&&out.ids.length<=16,'ISSUE');
+   ok(new Set(out.ids).size===out.ids.length&&out.ids.every(v=>id(v)&&!pools.seen.has(v)),'DUPLICATE');
+   for(const v of out.ids){pools.seen.add(v);pool.push(v)}
+  }
+  return pool.pop();
+ }
+ function head(b){
+  const raw=props.getProperty(prop(b));ok(raw&&raw.length<=8000,'NOT_SEEDED');
+  const v=JSON.parse(raw),{checksum,...body}=v;
+  ok(c(v)===raw&&h(body)===checksum&&v.namespace===namespace&&v.bucket===b&&Number.isSafeInteger(v.rev)&&v.rev>=0&&
+   Array.isArray(v.entries)&&v.entries.length<=16,'HEAD');
+  return v;
+ }
+ function cas(b,old,patch,p){
+  const {checksum,...prev}=old,body={...prev,...patch,rev:old.rev+1},text=c({...body,checksum:h(body)});
+  ok(text.length<=8000,'SIZE');
+  const lock=LockService.getScriptLock();ok(lock.tryLock(100),'BUSY');
+  try{
+   check(p);ok(head(b).checksum===old.checksum,'RACE');
+   try{props.setProperty(prop(b),text)}catch(_){}
+   ok(props.getProperty(prop(b))===text,'INTENT_ACK');
+  }finally{lock.releaseLock()}
+ }
+ function page(ref,b,kind){
+  ok(id(ref.id)&&hex(ref.sha),'PAGE_REF');
+  if(!pages.has(ref.sha)){
+   validate(io.meta(ref.id),ref.id,pageName(ref.sha),a);
+   const t=io.read(ref.id);ok(hash(t)===ref.sha,'PAGE_DIGEST');
+   const v=JSON.parse(t);
+   ok(v.namespace===namespace&&v.bucket===b&&v.kind===kind&&Array.isArray(v.rows)&&
+    v.rows.length>0&&v.rows.length<=(kind==='directory'?2048:128),'PAGE');
+   let prev='';
+   for(const row of v.rows){
+    ok(hex(row[0])&&row[0][0]===b&&row[0]>prev,'ORDER');prev=row[0];
+   }
+   pages.set(ref.sha,{id:ref.id,v});
+  }
+  const hit=pages.get(ref.sha);
+  ok(hit.id===ref.id&&hit.v.kind===kind&&hit.v.bucket===b,'PAGE_ID');return hit.v.rows;
+ }
+ function range(k,root){
+  const b=root.bucket,dir=root.previous?page(root.previous,b,'directory'):[];
+  let at=dir.findIndex(r=>k<=r[0]);if(at<0)at=dir.length-1;
+  const rows=at<0?[]:page(dir[at][1],b,'leaf');
+  if(at>=0)ok(rows[rows.length-1][0]===dir[at][0]&&(!at||rows[0][0]>dir[at-1][0]),'RANGE');
+  return {dir,at,rows};
+ }
+ function resolve(k,root){
+  const live=root.entries.filter(r=>r[0]===k);ok(live.length<=1,'AMBIGUOUS');
+  const r=live[0]??range(k,root).rows.find(r=>r[0]===k);
+  if(r)ok(hex(r[1])&&id(r[2])&&hex(r[3]),'ROW');
+  return r??null;
+ }
+ function validate(f,i,n,p){
+  ok(f?.id===i&&f.name===n&&f.trashed===false&&f.spaces?.includes(p===a?a:'drive')&&
+   (p===a||f.ownedByMe===true&&f.shared===false&&f.parents?.length===1&&f.parents[0]===p&&/^[0-9]+$/.test(f.version)),'SCOPE');
+ }
+ function lookup(n,p){
+  const k=key(p,n);return resolve(k,head(k[0]));
+ }
+ function remember(r){ok(!expected.has(r[2])||expected.get(r[2])===r[1],'COLLISION');expected.set(r[2],r[1])}
+ // A persisted but not yet dispatched locator is the only recoverable
+ // negative. A 404 can hide a permissions change and is never absence.
+ function resume(n,p,r){
+  const t=r[4],b=r[0][0],old=head(b);
+  ok(p===a&&n.includes('-attempt-')&&hash(t)===r[1]&&
+   old.entries.some(row=>c(row)===c(r))&&!old.seal,'RESERVATION');
+  const blob=Utilities.newBlob(t,'application/json',n);
+  cas(b,old,{entries:old.entries.map(row=>row[0]===r[0]?row.slice(0,4):row)},p);
+  return send(n,t,p,r[2],blob,'application/json');
+ }
+ function direct(n,p,reconcile){
+  const r=lookup(n,p);
+  if(!r)return {complete:true,files:[],state:'UNBOUND'};
+  remember(r);
+  if(r.length===5)return {complete:true,files:[resume(n,p,r)],state:'RESERVED_REPLAY'};
+  const f=io.meta(r[2]);validate(f,r[2],n,p);
+  return {complete:true,files:[f],state:'BOUND_METADATA'};
+ }
+ function verifyList(q,names,p,attempt=false){
+  ok(q.complete&&Array.isArray(q.files),'LOOKUP');
+  const seen=new Set();
+  for(const f of q.files){
+   ok(names.includes(f.name)&&!seen.has(f.name),'AMBIGUOUS');seen.add(f.name);
+   const r=lookup(f.name,p);ok(r,'UNREVIEWED');validate(f,r[2],f.name,p);remember(r);
+  }
+  if(attempt&&q.files.length===0){
+   const r=lookup(names[0],p);
+   if(r){
+    const f=r.length===5?resume(names[0],p,r):io.meta(r[2]);validate(f,r[2],names[0],p);remember(r);
+    return {complete:true,files:[f]};
+   }
+  }
+  return q;
+ }
+ function send(n,t,p,i,blob,mime){
+  check(p);
+  let response;
+  try{response=Drive.Files.create({id:i,name:n,parents:[p],mimeType:mime},blob,{fields:io.fields})}
+  catch(err){
+   if(/\b(401|403)\b|forbidden|permission|unauthorized/i.test(String(err)))throw err;
+   response=io.meta(i);validate(response,i,n,p);
+   ok(io.read(i)===t,'CONFLICT_BYTES');
+  }
+  validate(response,i,n,p);
+  // Neither a conflict nor a lost response proves success. Ordinary callers
+  // must still read back bytes; attempt locators are re-opened by readAttempt.
+  if(rule.exclusiveNames!==true){
+   const q=io.list([n],p);
+   ok(q.complete&&q.files.length===1,'VISIBILITY');validate(q.files[0],i,n,p);
+  }
+  check(p);return response;
+ }
+ function pageName(sha){return 'portfolio-c4-'+cfg.epoch+'-idpage-'+sha+'.json'}
+ function seal(b,old){
+  // Compact only the range containing the oldest hot record.
+  const first=old.entries.find(r=>r.length===4);ok(first,'PENDING_LOCATOR');
+  const {dir,at,rows}=range(first[0],old),inRange=r=>r.length===4&&(at<0||
+   ((!at||r[0]>dir[at-1][0])&&(at===dir.length-1||r[0]<=dir[at][0])));
+  const merged=rows.concat(old.entries.filter(inRange)).sort((x,y)=>x[0]<y[0]?-1:1);
+  const parts=merged.length<=128?[merged]:[merged.slice(0,64),merged.slice(64)];
+  ok(dir.length+parts.length-(at<0?0:1)<=2048,'REINDEX_REQUIRED');
+  if(!old.seal){
+   const ids=Array.from({length:parts.length+1},()=>mint(a));
+   cas(b,old,{seal:{ids}},a);const fresh=head(b);
+   ok(fresh.rev===old.rev+1&&c(fresh.seal)===c({ids}),'RACE');old=fresh;
+  }
+  const ids=old.seal.ids;ok(ids.length===parts.length+1&&new Set(ids).size===ids.length,'SEAL');
+  function publish(kind,rows,i){
+   const text=c({namespace,bucket:b,kind,rows}),sha=hash(text),n=pageName(sha);
+   send(n,text,a,i,Utilities.newBlob(text,'application/json',n),'application/json');
+   ok(io.read(i)===text,'PAGE_READBACK');return {sha,id:i};
+  }
+  const refs=parts.map((part,i)=>[part[part.length-1][0],publish('leaf',part,ids[i])]);
+  const next=dir.slice();next.splice(Math.max(at,0),at<0?0:1,...refs);
+  const previous=publish('directory',next,ids[parts.length]);
+  cas(b,old,{entries:old.entries.filter(r=>!inRange(r)),previous,seal:null},a);
+ }
+ function create(n,t,p,blob,mime){
+  check(p);
+  const k=key(p,n),b=k[0],sha=hash(t);let old=head(b),r=resolve(k,old);
+  if(!r){
+   if(old.seal||old.entries.length===16||c(old).length>7400){seal(b,old);old=head(b);ok(old.entries.length<16&&!resolve(k,old),'RACE')}
+   const token=port.generation(),i=mint(p);ok(hex(token),'GENERATION');
+   ok(!old.seal&&!old.entries.some(row=>row[2]===i||row[0]===k),'DUPLICATE');
+   r=[k,sha,i,token];
+   // Keep only compact, non-RAW capture manifests until dispatch begins.
+   if(p===a&&n.includes('-attempt-')&&t.length<=3200&&/^[\x20-\x7e]+$/.test(t)&&
+    c(old).length+c(t).length+600<7950)r.push(t);
+   cas(b,old,{entries:old.entries.concat([r])},p);
+  }
+  ok(r[1]===sha,'PAYLOAD');remember(r);
+  if(r.length===5)return resume(n,p,r);
+  return send(n,t,p,r[2],blob,mime);
+ }
+ function verifyBound(n,ref){
+  const r=lookup(n,a);
+  ok(r&&r[2]===ref.id&&r[1]===ref.sha,'REFERENCE');remember(r);
+ }
+ return {create,verifyList,verifyBound,direct:rule.exclusiveNames===true?direct:null,read(i,text){if(expected.has(i))ok(hash(text)===expected.get(i),'READBACK');return text}};
+}
+
+// Offline seed preparation only. The frozen inventory digest must come from
+// the separate owner review. Never bootstrap by listing names on a live run.
+function _c46IdSeed734_(cfg,inventory,io){
+ const c=_confirmedInputCanonical_,h=v=>io.hash(c(v)),ok=v=>{if(!v)throw Error('C46_ID_SEED')};
+ const rule=cfg.idBinding;
+ ok(rule?.schema==='C46_FIXED_ID_V2'&&Array.isArray(inventory)&&h(inventory)===rule.seedSha);
+ const namespace=h([rule.schema,cfg.projectId,cfg.epoch,cfg.externalFolderId,rule.seedSha]),slots={},seen=new Set(),keys=new Set();
+ for(const bucket of '0123456789abcdef')slots[bucket]={namespace,bucket,rev:0,entries:[],previous:null,seal:null};
+ for(const ref of inventory){
+  const {id,name,parent,sha}=ref,app=parent==='appDataFolder';
+  ok((app||parent===cfg.externalFolderId)&&/^[A-Za-z0-9_-]{15,180}$/.test(id)&&!seen.has(id)&&
+   name.startsWith('portfolio-c4-'+cfg.epoch+'-')&&/^[a-f0-9]{64}$/.test(sha));
+  const k=h([namespace,parent,name]),rows=slots[k[0]].entries;
+  ok(!keys.has(k));keys.add(k);seen.add(id);
+  const q=io.findExact(name,parent),f=io.getMetadata(id);
+  ok(q.complete&&q.files.length===1&&q.files[0].id===id&&f.id===id&&f.name===name&&f.trashed===false&&
+   f.spaces.includes(app?'appDataFolder':'drive')&&(app||f.shared===false&&f.ownedByMe===true&&
+    f.parents.length===1&&f.parents[0]===parent&&ref.version===f.version&&/^[0-9]+$/.test(f.version)));
+  const text=io.readBytes(id),obj=JSON.parse(text);
+  ok(io.hash(text)===sha&&c(obj)===text&&obj.epoch===cfg.epoch&&
+   (obj.attemptId&&name==='portfolio-c4-'+cfg.epoch+'-attempt-'+obj.attemptId+'.json'||
+    obj.kind&&name==='portfolio-c4-'+cfg.epoch+'-'+obj.kind+'-'+sha+'.json')&&c(f)===c(io.getMetadata(id)));
+  rows.push([k,sha,id,rule.seedSha]);
+ }
+ const heads={};
+ for(const v of Object.values(slots)){
+  if(v.entries.length>16){
+   // Offline two-pass input. IDs are preassigned by the reviewed migration
+   // inventory, never minted or uploaded here. Only return verified heads.
+   const digits=v.bucket,rows=v.entries.sort((x,y)=>x[0]<y[0]?-1:1),dir=[];
+   function checked(kind,part,ordinal){
+    const text=c({namespace,bucket:digits,kind,rows:part}),sha=io.hash(text);
+    const name='portfolio-c4-'+cfg.epoch+'-idpage-'+sha+'.json';
+    const id=io.seedPage({name,sha,text,bucket:digits,kind,ordinal});
+    ok(/^[A-Za-z0-9_-]{15,180}$/.test(id)&&!seen.has(id));seen.add(id);
+    const q=io.findExact(name,'appDataFolder'),f=io.getMetadata(id);
+    ok(q.complete&&q.files.length===1&&q.files[0].id===id&&f.id===id&&f.name===name&&f.trashed===false&&
+     f.spaces.includes('appDataFolder')&&io.readBytes(id)===text&&c(f)===c(io.getMetadata(id)));
+    return {id,sha};
+   }
+   ok(typeof io.seedPage==='function'&&rows.length<=2048*96);
+   for(let i=0;i<rows.length;i+=96){
+    const part=rows.slice(i,i+96);
+    dir.push([part[part.length-1][0],checked('leaf',part,dir.length)]);
+   }
+   v.previous=checked('directory',dir,0);v.entries=[];
+  }
+  const t=c({...v,checksum:h(v)});ok(t.length<=8000);
+  heads['portfolio_c46_ids_'+namespace+'_'+v.bucket]=t;
+ }
+ return heads;
+}

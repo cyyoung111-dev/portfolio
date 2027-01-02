@@ -1,0 +1,39 @@
+// C4 shared bounded execution. Existing regular trigger invokes this only
+// when installed with reviewed ports. No added schedules or polling loop.
+function _runC4MeasuredPhases734_(io,cfg){
+ const fail=k=>{throw Error('C4_BUDGET_'+k);},ok=(x,k)=>{if(!x)fail(k);};
+ const lanes=['source','finance','backup','replay','audit'];
+ ok(io&&['now','readPlan','runPhase','checkpoint'].every(k=>typeof io[k]==='function')&&cfg&&
+  Number.isSafeInteger(cfg.hardEnd)&&Number.isSafeInteger(cfg.safeTailMs)&&cfg.safeTailMs>=10000&&
+  Number.isSafeInteger(cfg.maxPhases)&&cfg.maxPhases>=1&&cfg.maxPhases<=12,'PORT');
+ let completed=[],seen=new Set();
+ for(let step=0;step<cfg.maxPhases;step++){
+  const now=io.now(),remaining=cfg.hardEnd-now-cfg.safeTailMs;
+  if(remaining<=0)return {status:'RESUME',completed,reason:'TIME',candidate:true};
+  const plan=io.readPlan(now);
+  ok(plan&&Array.isArray(plan.tasks)&&plan.tasks.length<=64,'PLAN');
+  const ready=[],ids=new Set();
+  for(const t of plan.tasks){
+   ok(t&&typeof t.id==='string'&&t.id&&!ids.has(t.id)&&lanes.includes(t.lane)&&Number.isSafeInteger(t.due)&&
+    Number.isSafeInteger(t.costUpperMs)&&t.costUpperMs>0&&Number.isSafeInteger(t.until)&&
+    Number.isSafeInteger(t.lastServed)&&Number.isSafeInteger(t.maxWaitMs)&&t.maxWaitMs>0,'TASK');
+   ids.add(t.id);
+   if(!seen.has(t.id)&&t.verifiedScope===true&&t.ready===true&&t.due<=now&&t.costUpperMs<=remaining&&now+t.costUpperMs<t.until&&
+     (t.lane!=='finance'||plan.writerIdle===true))ready.push(t);
+  }
+  if(!ready.length)return {status:plan.tasks.some(t=>t.ready===true&&t.due<=now&&!seen.has(t.id))?'RESUME':'IDLE',completed,candidate:true};
+  // All lanes use one age/fairness rule. A new ready finance task is preferred
+  // within its normal urgency, but accumulated backup/replay work gets a turn.
+  ready.sort((a,b)=>{
+   const score=t=>(Math.max(0,now-t.due)/t.maxWaitMs)+(t.lane==='finance'?1:0);
+   return score(b)-score(a)||a.lastServed-b.lastServed||a.due-b.due||a.id.localeCompare(b.id);
+  });
+  const t=ready[0],before=io.now();seen.add(t.id);
+  const result=io.runPhase(t,Math.min(cfg.hardEnd-cfg.safeTailMs,t.until));
+  ok(result&&['DONE','WAIT','RESUME','HELD','NO_CHANGE'].includes(result.status),'PHASE_RESULT');
+  const elapsed=Math.max(0,io.now()-before);
+  if(io.checkpoint(t,result,elapsed)!==true)return {status:'RESUME',completed,reason:'CHECKPOINT',candidate:true};
+  completed.push({id:t.id,lane:t.lane,status:result.status,elapsedMs:elapsed});
+ }
+ return {status:'RESUME',completed,reason:'PHASE_LIMIT',candidate:true};
+}

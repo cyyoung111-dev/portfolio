@@ -19,29 +19,12 @@ concurrency:
   cancel-in-progress: false
 jobs:
   resume:
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_branch == 'main' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     environment: portfolio-production-gas
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
-          fetch-depth: 2
-      - name: Check approved recovery revision
-        id: first
-        if: github.event_name == 'workflow_run'
-        env:
-          APPROVED_PARENT: 84a0189931be8289dca22e84a12a22729da33662
-        run: |
-          echo 'apply=false' >> "$GITHUB_OUTPUT"
-          case "$(git rev-parse HEAD^)" in "$APPROVED_PARENT"|9c6bc965ae65b95c09946dee302f0c3e6cf0b765) ;; *) exit 0 ;; esac
-          echo 'apply=true' >> "$GITHUB_OUTPUT"
       - name: Require explicit confirmation for manual recovery
         if: github.event_name == 'workflow_dispatch' && inputs.diagnose_only == false
         env:
@@ -55,7 +38,6 @@ jobs:
         with:
           node-version: '24'
       - name: Resume latest close in bounded NAV attempts
-        if: github.event_name == 'workflow_dispatch' || steps.first.outputs.apply == 'true'
         env:
           GAS_WEB_APP_URL: ${{ vars.GAS_WEB_APP_URL }}
           GAS_ACCESS_TOKEN: ${{ secrets.GAS_ACCESS_TOKEN }}

@@ -1,0 +1,48 @@
+--- a/owner-writer-renewal734-lightweight-candidate.gs.txt
++++ b/owner-writer-renewal734-lightweight-candidate.gs.txt
+@@ -24,6 +24,7 @@
+  }
+  const c=read(ref,'control'),at=env.now();
+  if(c.mode!=='CONFIRMED'||c.writesOpen!==true||c.routeActive!==true||!Number.isSafeInteger(c.expiresAt)||c.expiresAt<=at)fail('NOT_CURRENT_CONFIRMED');
++ const c15=!!cfg.triggers.runConfirmedC15Dispatcher734,count=c15?2:8;
+  const live=_ownerDirectLockObservation1680_();
+  const fence=read(c.fenceRef,'fence'),x=read(c.exclusionRef,'exclusion');
+  if(c.fenceRef.sha!==c.fenceReceiptSha||c.exclusionRef.sha!==c.exclusionReceiptSha||!_confirmedLegacyExclusionValid_(x,c.fenceReceiptSha)||x.exclusionScope!=='DESTINATION_AUTHORITY'||live.metadata.version!==fence.sourceVersion||!live.metadata.contentRestrictions.some(d=>d.readOnly===true)||live.observedAt<=fence.observedAt)fail('OLD_FENCE');
+@@ -42,6 +43,11 @@
+  const canDefer=t=>!manual&&!fullWindow(t)&&[c.expiresAt,fence.expiresAt,x.expiresAt].every(v=>Number.isSafeInteger(v)&&v-t>31*60000);
+  function deferredFullCheck(){
+   if(!canDefer(env.now()))return null;
++  if(c15){
++   const a=j(base+'_c15_owner_approval_ref'),r=j(base+'_c15_registry_ref');
++   if(!a||!r||!hex(a.sha)||!hex(r.sha)||a.sha!==c.c15ApprovalSha||r.sha!==c.c15RegistrySha||
++      !Number.isSafeInteger(c.c15ExpiresAt)||c.c15ExpiresAt-env.now()<=31*60000)return null;
++  }
+   try{
+    const raw=env.get(fullKey),memo=JSON.parse(raw||'null'),receipt=j(rp);
+    const verifiedAt=Date.parse(receipt?.at),now=env.now();
+@@ -53,7 +59,7 @@
+       !Number.isSafeInteger(verifiedAt)||verifiedAt>now||now-verifiedAt>12*60000||
+       !hex(memo.headSha)||receipt?.mode!=='CONFIRMED'||receipt.triggerVerified!==true||
+       !['RENEWED','UNCHANGED_NOT_DUE'].includes(receipt.outcome)||receipt.controlSha!==ref.sha||
+-      receipt.expiresAt!==c.expiresAt||receipt.operatingSchedules!==8||
++      receipt.expiresAt!==c.expiresAt||receipt.operatingSchedules!==count||
+       !Number.isSafeInteger(receipt.sourceGeneration)||receipt.sourceGeneration<1||
+       memo.backupFolderSha!==digest(env.get('portfolio_ops_backup_folder_v1')))return null;
+    const stable=port.lock(()=>{
+@@ -78,13 +84,14 @@
+   if(env.get(fullKey)!==held)throw Error('FULL_OBSERVATION_INVALIDATION');
+  }}catch(_){console.log(JSON.stringify({kind:'OWNER_LEASE734_LIGHTWEIGHT_MEMO_HELD'}));}}
+  const schedule=read(c.scheduleApprovalRef,'schedule-approval'),backup=read(c.backupPolicyRef,'backup-policy'),ready=read(c.readinessRef,'readiness');
+- const plan=_ownerCheckScheduleInventory1680_(cfg,inventory.filter(t=>t.handler!==name),schedule.plan);
+- if(plan.installed!==8||!plan.uidReadback||!backup.approved||backup.folderId!==env.get('portfolio_ops_backup_folder_v1')||backup.seed?.epoch!==cfg.epoch||backup.seed?.revision!==1||!hex(c.initialBackupSha)||!receiptApproved(ready))fail('DEPENDENCIES');
++ const plan=c15?_confirmedC15RenewalInventory734_(env,cfg,inventory,schedule,ready):_ownerCheckScheduleInventory1680_(cfg,inventory.filter(t=>t.handler!==name),schedule.plan);
++ if(plan.installed!==count||!plan.uidReadback||!backup.approved||backup.folderId!==env.get('portfolio_ops_backup_folder_v1')||backup.seed?.epoch!==cfg.epoch||backup.seed?.revision!==1||!hex(c.initialBackupSha)||!receiptApproved(ready))fail('DEPENDENCIES');
+  const backupCurrent=()=>backup.folderId===env.get('portfolio_ops_backup_folder_v1');
+  const a=_makeConfirmedInputAuthority_(port,cfg),before=a.inspect();
+  if(!before||before.pending!==false||!before.source||!before.head||!hex(before.source.manifestSha))fail('SOURCE_PENDING');
+  _ownerCheckArchiveRenewalReadiness734_(env,cfg,a,ref,ready,before.source,at);
+  let target=at+(manual?30:45)*60000;
++ if(c15)target=Math.min(target,plan.approval.expiresAt);
+  const records={};
+  for(const [k,kind] of Object.entries({publicationRef:'publication',navFileRef:'nav-file',navCatalogRef:'nav-catalog',navMutationRef:'nav-mutation',observationCatalogRef:'observation-resolution'})){
+   if(!c[k])continue;

@@ -1,0 +1,140 @@
+// C4 read-only migration codec. Exact restoration of the legacy authority
+// bundle/snapshot, partitioned by month (or yearly sparse ledger). Initial
+// conversion is one-time, with bounded admission pages. No installed Writer.
+function _makeC4Migration734_(io,cfg){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),copy=x=>JSON.parse(JSON.stringify(x));
+ const fail=k=>{throw Error('C4_MIGRATION_'+k);},ok=(x,k)=>{if(!x)fail(k);};
+ const day=_makeConfirmedCanonicalDayValidator_(),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const names=['ledger','nav','fundUnits','closingPrices','fx','referenceData'];
+ ok(cfg&&typeof cfg.epoch==='string'&&['MONTH','YEAR'].includes(cfg.ledgerSpan)&&
+  [80,160,240].includes(cfg.rowsPerChunk)&&io&&typeof io.hash==='function'&&typeof io.verifyBaseline==='function','PORT');
+ const h=x=>io.hash(c(x));
+ function baselineCheck(b){
+  ok(b&&b.verified===true&&hex(b.archiveSha)&&b.bundle&&b.snapshot,'BASELINE');
+  const src=_confirmedInputManifest_(b.bundle,io.hash).source,s=b.snapshot;
+  ok(s.schema===1&&Number.isSafeInteger(s.generation)&&s.generation>0&&Array.isArray(s.journal)&&s.journal.length===s.generation-1&&
+   io.hash(JSON.stringify(_verifyIndependentSnapshotRows_(s.rows)))===s.digest&&s.source&&hex(s.source.manifestSha),
+   'SNAPSHOT');
+  // Historical latest evaluation may precede the newest source. Preserve
+  // both; never infer that they are the same confirmed generation.
+  ok(s.source.sourceGeneration<=src.sourceGeneration,'SOURCE_GENERATION');
+  return src;
+ }
+ function plan(receipt){
+  const b=io.verifyBaseline(receipt);baselineCheck(b);
+  const objects=new Map(),partitions={},navIndexByMonth={};
+  const add=(kind,body)=>{
+   const envelope={epoch:cfg.epoch,kind,body},sha=h(envelope);
+   ok(hex(sha),'HASH');objects.set(sha,envelope);return {kind,sha};
+  };
+  function split(kind,rows,key){
+   ok(Array.isArray(rows),'ROWS');const bins=new Map();
+   rows.forEach((r,i)=>{const k=key(r,i);ok(typeof k==='string'&&k,'PARTITION_KEY');if(!bins.has(k))bins.set(k,[]);bins.get(k).push([i,r]);});
+   const index={count:rows.length,groups:{}};
+   for(const [k,items] of bins){
+    const refs=[];
+    for(let i=0;i<items.length;i+=cfg.rowsPerChunk){
+     const part=items.slice(i,i+cfg.rowsPerChunk),r=add(kind,{key:k,items:part});refs.push(r);
+     if(kind==='nav')for(const [ordinal,row] of part){
+      ok(day(row[4])&&typeof row[1]==='string','NAV_SOURCE_DAY');
+      const nk=JSON.stringify([row[1],row[4]]);
+      const monthKey=row[4].slice(0,7),idx=navIndexByMonth[monthKey]||(navIndexByMonth[monthKey]={});
+      if(!idx[nk])idx[nk]=[];
+      if(!idx[nk].some(x=>same(x,r)))idx[nk].push(r);
+     }
+    }
+    index.groups[k]=refs;
+   }
+   partitions[kind]=index;
+  }
+  const meta=copy(b.bundle);delete meta.inputs;delete meta.mutationJournal;
+  const inputMeta={};
+  for(const k of names){
+   const x=b.bundle.inputs[k];inputMeta[k]=copy(x);delete inputMeta[k].data;
+   if(k==='referenceData')partitions[k]={ref:add(k,x.data)};
+   else split(k,x.data,r=>{
+    const d=r[k==='fundUnits'?3:0];ok(day(d),'DATE');
+    return d.slice(0,k==='ledger'&&cfg.ledgerSpan==='YEAR'?4:7);
+   });
+  }
+  const snapMeta=copy(b.snapshot);delete snapMeta.rows;delete snapMeta.journal;
+  split('snapshotRows',b.snapshot.rows,r=>r[0].slice(0,7));
+  split('snapshotJournal',b.snapshot.journal,(_r,i)=>String(Math.floor(i/cfg.rowsPerChunk)));
+  if(Object.prototype.hasOwnProperty.call(b.bundle,'mutationJournal'))
+   split('mutationJournal',b.bundle.mutationJournal,r=>{ok(day(r.impactFrom),'MUTATION_DAY');return r.impactFrom.slice(0,7);});
+  const navIndex=Object.fromEntries(Object.entries(navIndexByMonth).map(([k,v])=>[k,add('navIndexMonth',{month:k,keys:v})]));
+  const manifest={schema:'C4_MIGRATION_V1',epoch:cfg.epoch,archiveSha:b.archiveSha,ledgerSpan:cfg.ledgerSpan,
+   bundleSha:h(b.bundle),snapshotSha:h(b.snapshot),meta,inputMeta,snapMeta,partitions,navIndex};
+  return {manifest,manifestSha:h(manifest),objects:[...objects.values()],candidate:true};
+ }
+ function validateManifest(m,sha){
+  ok(m&&m.schema==='C4_MIGRATION_V1'&&m.epoch===cfg.epoch&&hex(m.archiveSha)&&h(m)===sha,'MANIFEST');
+ }
+ function readRef(read,r){
+  const obj=read(r);ok(obj&&obj.epoch===cfg.epoch&&obj.kind===r.kind&&h(obj)===r.sha,'READBACK');return obj.body;
+ }
+ function restore(m,sha,read){
+  validateManifest(m,sha);
+  function join(kind){
+   const x=m.partitions[kind];ok(x&&Number.isSafeInteger(x.count)&&x.count>=0,'PARTITION');
+   const rows=new Array(x.count),seen=new Set();
+   for(const [key,refs] of Object.entries(x.groups))for(const r of refs){
+    const body=readRef(read,r);ok(body.key===key&&Array.isArray(body.items)&&body.items.length<=cfg.rowsPerChunk,'CHUNK');
+    for(const [ordinal,row] of body.items){
+     ok(Number.isSafeInteger(ordinal)&&ordinal>=0&&ordinal<x.count&&!seen.has(ordinal),'ORDINAL');seen.add(ordinal);rows[ordinal]=row;
+    }
+   }
+   ok(seen.size===x.count,'MISSING_ROW');return rows;
+  }
+  const bundle={...m.meta,inputs:Object.fromEntries(names.map(k=>[k,{...m.inputMeta[k],data:k==='referenceData'?readRef(read,m.partitions[k].ref):join(k)}]))};
+  if(m.partitions.mutationJournal)bundle.mutationJournal=join('mutationJournal');
+  const snapshot={...m.snapMeta,rows:join('snapshotRows'),journal:join('snapshotJournal')};
+  ok(h(bundle)===m.bundleSha&&h(snapshot)===m.snapshotSha,'ROUNDTRIP');
+  baselineCheck({verified:true,archiveSha:m.archiveSha,bundle,snapshot});
+  return {bundle,snapshot,readOnly:true,candidate:true};
+ }
+ function period(m,sha,kind,requestedMonth,read){
+  validateManifest(m,sha);
+  ok(/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(requestedMonth)&&names.includes(kind)&&kind!=='referenceData','PERIOD');
+  const key=kind==='ledger'&&m.ledgerSpan==='YEAR'?requestedMonth.slice(0,4):requestedMonth;
+  const refs=m.partitions[kind].groups[key]||[],rows=[];
+  for(const r of refs){
+   const x=readRef(read,r);ok(x.key===key,'CHUNK');rows.push(...x.items);
+  }
+  // Sparse annual packs are filtered by exact month; no cumulative scan.
+  return rows.sort((a,b)=>a[0]-b[0]).map(x=>x[1]).filter(r=>r[kind==='fundUnits'?3:0].slice(0,7)===requestedMonth);
+ }
+ function navGroup(m,sha,code,sourceDate,read){
+  validateManifest(m,sha);ok(day(sourceDate)&&typeof code==='string','NAV_GROUP');
+  const monthRef=m.navIndex[sourceDate.slice(0,7)],index=monthRef?readRef(read,monthRef):null;
+  if(index)ok(index.month===sourceDate.slice(0,7),'NAV_INDEX_MONTH');
+  const refs=index?.keys[JSON.stringify([code,sourceDate])]||[],rows=[];
+  for(const r of refs)rows.push(...readRef(read,r).items);
+  return {code,sourceDate,rows:rows.sort((a,b)=>a[0]-b[0]).map(x=>x[1]).filter(r=>r[1]===code&&r[4]===sourceDate)};
+ }
+ function page(p,cursor,limit=8){
+  ok(p?.candidate===true&&Array.isArray(p.objects)&&Number.isSafeInteger(cursor)&&cursor>=0&&cursor<=p.objects.length&&Number.isSafeInteger(limit)&&limit>0&&limit<=16,'PAGE');
+  validateManifest(p.manifest,p.manifestSha);
+  const items=p.objects.slice(cursor,cursor+limit).map(o=>({ref:{kind:o.kind,sha:h(o)},envelope:o}));
+  return {items,next:cursor+items.length,done:cursor+items.length===p.objects.length,manifestSha:p.manifestSha};
+ }
+ return {plan,restore,period,navGroup,page};
+}
+
+// Read-only bridge from the existing independently verified portable backup
+// format. A migration must start with exact authorized archive receipt/head,
+// not a fresh full backup or a caller-provided claim of success.
+function _makeC4LegacyBaseline734_(io,cfg){
+ const c=_confirmedInputCanonical_,fail=k=>{throw Error('C4_BASELINE_'+k);};
+ if(!io||!cfg||!['hash','verifyReadScope','readArchive'].every(k=>typeof io[k]==='function'))fail('PORT');
+ return function verifyBaseline(receipt){
+  const proof=io.verifyReadScope(receipt);
+  if(!proof||proof.scope!=='C4_MIGRATION_READ_ONLY'||proof.verified!==true||!proof.ref||!proof.expectedHead||
+     !/^[a-f0-9]{64}$/.test(proof.archiveSha)||proof.ref.name!=='portfolio-backup-'+proof.expectedHead.epoch+'-'+proof.archiveSha+'.json')fail('SCOPE');
+  const stored=io.readArchive(proof.ref);
+  if(!stored||stored.name!==proof.ref.name||typeof stored.text!=='string')fail('READ');
+  const restored=_openConfirmedPortableBackup_(JSON.parse(stored.text),io.hash);
+  if(restored.readOnly!==true||restored.routeChanged!==false||restored.archiveSha!==proof.archiveSha||c(restored.head)!==c(proof.expectedHead))fail('RESTORE_PROOF');
+  return {verified:true,archiveSha:restored.archiveSha,bundle:restored.bundle,snapshot:restored.snapshot};
+ };
+}

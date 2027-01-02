@@ -1,0 +1,51 @@
+// Review-only: construct prospective successors to an exact expired joint/eval
+// obligation. Uses the existing owner route and successor graph; no grant,
+// property write, approval rebind, retirement, financial write or trigger.
+function _c15ProposeExactRecoveryWindows734_(env,cfg,active,approval,work,clock,request){
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),same=(a,b)=>c(a)===c(b),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),int=Number.isSafeInteger;
+ const fail=k=>{throw Error('C15_RECOVERY_PROPOSAL_'+k)},now=env.now(),today=new Date(now+32400000).toISOString().slice(0,10);
+ if(!active?.eligible||!hex(active.planRef?.sha)||!approval||approval.ownerApproved!==true||!hex(approval.ref?.sha)||
+    !same(approval.active,active.planRef)||!same(approval.activation,active.activationRef)||
+    !int(approval.expiresAt)||approval.expiresAt<=now||!int(active.expiresAt)||active.expiresAt<=now||
+    !hex(approval.workRef?.sha)||approval.workRef.sha!==work?.ref?.sha||!hex(work?.ref?.sha)||
+    !Array.isArray(approval.windows)||!Array.isArray(work.tasks)||approval.windows.length!==work.tasks.length||work.tasks.length>=489||
+    !same(work.tasks.map(t=>t.windowSha).sort(),approval.windows.map(h).sort())||
+    !clock||clock.workSha!==work.ref.sha||!Array.isArray(clock.positions)||!Array.isArray(clock.retired||[])||
+    !request||request.scope!=='EXACT_PROSPECTIVE_RECOVERY_PROPOSAL_734'||request.runDay!==today||
+    request.date>today||request.date>='2027-01-01'||request.approvalSha!==approval.ref.sha||
+    request.workSha!==work.ref.sha||!hex(request.headSha)||!hex(request.sourceSha)||
+    !hex(request.priorReadbackSha)||!hex(request.verifiedInputEvidenceSha)||
+    request.pending!==false||request.clean!==true||request.journalState!=='NOT_STARTED'||
+    !int(request.earliest)||!int(request.deadline)||request.earliest<now||
+    request.deadline>Math.min(approval.expiresAt,active.expiresAt,Date.parse(today+'T00:00:00+09:00')+86400000)||
+    !Array.isArray(request.missed)||!request.missed.length||request.missed.length>2||new Set(request.missed).size!==request.missed.length)fail('SCOPE');
+ const occupied=new Set([...clock.positions,...(clock.retired||[]).map(r=>r.from)]),windows=approval.windows.slice(),tasks=work.tasks.slice(),additions=[];
+ for(const sha of request.missed){
+  const index=tasks.findIndex(t=>t.windowSha===sha),old=tasks[index],oldWindow=windows.find(w=>h(w)===sha);
+  if(index<0||!hex(sha)||!oldWindow||!same(old,{...oldWindow,windowSha:sha})||occupied.has(index)||
+    tasks.some(t=>t.supersedesWindowSha===sha)||clock.deferred?.position===index||
+    old.authorized!==true||old.fullRole!==false||old.operation!==old.route||
+    !['C_JOINT_DATE','C_EVALUATE_DATE'].includes(old.route)||old.lane!=='runPendingTradeSnapshotRebuild'||
+    old.date!==request.date||old.planSha!==active.planRef.sha||!hex(old.obligationSha)||old.deadline>now||
+    !int(old.costMs)||old.costMs<1||request.earliest+old.costMs>=request.deadline)fail('OBLIGATION');
+  // A fresh approval will bind this prospective exact occurrence. The old
+  // authorization is never reused: only its immutable obligation is retained.
+  const w={...oldWindow,runDay:today,earliest:request.earliest,deadline:request.deadline,expiresAt:request.deadline,
+   slotSha:h([sha,request.earliest,request.deadline,request.verifiedInputEvidenceSha]),supersedesWindowSha:sha,
+   jobSha:old.jobSha,state:'WAITING'};
+  const t={...w,windowSha:h(w)};
+  const proposed={...approval,windows:windows.concat(w)};
+  const probe={...env,now:()=>request.earliest};
+  if(!_confirmedC15Route734_(probe,cfg,t,active,proposed))fail('ROUTE');
+  windows.push(w);tasks.push(t);
+  const edge=_confirmedC15SuccessorSlots734_(tasks,index,request.earliest,[...occupied]);
+  if(!edge||edge.final!==tasks.length-1||edge.edges.length!==1||edge.edges[0][0]!==index)fail('EDGE');
+  additions.push({oldWindowSha:sha,newWindowSha:t.windowSha,obligationSha:t.obligationSha,route:t.route,date:t.date});
+ }
+ if(additions.length!==request.missed.length||new Set(additions.map(x=>x.route)).size!==additions.length)fail('COVERAGE');
+ const basis={approvalSha:approval.ref.sha,workSha:work.ref.sha,headSha:request.headSha,sourceSha:request.sourceSha,
+  priorReadbackSha:request.priorReadbackSha,verifiedInputEvidenceSha:request.verifiedInputEvidenceSha,oldWindowSetSha:h(approval.windows),
+  oldTaskSetSha:h(work.tasks),clockSha:h(clock),date:request.date,runDay:today,earliest:request.earliest,deadline:request.deadline,additions};
+ return {outcome:'REVIEW_ONLY',requiresFreshOwnerApproval:true,publicationAuthorized:false,triggerMutationAuthorized:false,
+  basis,basisSha:h(basis),windows,tasks};
+}

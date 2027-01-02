@@ -825,6 +825,21 @@ async function saveGsheetAccessTokenFromUI() {
   const generation = getGsheetConnectionGeneration();
   const status = $el('gsheetAccessTokenStatus');
   if (status) { status.style.color = 'var(--amber)'; status.textContent = '접근 토큰 읽기 전용 검증 중...'; }
+  // Independent verified display uses the same existing access token but must not
+  // depend on an obsolete settings/ledger response. Do not change local drafts.
+  if(typeof _probeOperatingDisplayCredential734==='function'){
+   let projection=null;
+   try{projection=await _probeOperatingDisplayCredential734(token,targetUrl,generation);}catch(_){}
+   if(!isGsheetConnectionCurrent(targetUrl,generation)){showToast('연결이 변경되어 검증 결과를 폐기했습니다','warn');return;}
+   if(projection){
+    saveGsheetAccessToken(token);
+    if(input)input.value='';
+    _acceptOperatingDisplay734(projection,targetUrl,getGsheetConnectionGeneration());
+    if(status){status.style.color='var(--green-lt)';status.textContent='접근 토큰 검증 · '+projection.date+' 운영 저장 평가 조회 완료';}
+    showToast('기존 앱 운영 조회 연결 완료 · 원본 저장 없음','ok');
+    return;
+   }
+  }
   let data = null;
   try {
     // Never temporarily replace a working token to test an untrusted value.

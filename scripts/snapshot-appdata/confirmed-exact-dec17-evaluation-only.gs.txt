@@ -1,0 +1,175 @@
+// Owner-only candidate for already published 2026-12-17 generation 10.
+// This file neither links nor publishes inputs, extends the old permit,
+// installs triggers, nor exposes a public route. Never use it as the ordinary writer.
+function _dec17EvaluationOnlyEvidence734_(env,cfg,raw,state){
+ const fail=()=>{throw Error('DEC17_EVALUATION_COMMIT_NOT_VERIFIED');};
+ const c=_confirmedInputCanonical_,same=(a,b)=>a!=null&&b!=null&&c(a)===c(b);
+ const hex=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s),date='2026-12-17';
+ if(typeof raw!=='string'||state?.pending!==false||state.source?.sourceGeneration!==10)fail();
+ const j=JSON.parse(raw),i=j?.intent;
+ if(!['PERSISTED','VERIFIED_READBACK'].includes(j?.state)||i?.date!==date||!hex(j.publicationSha)||
+    !hex(i.reviewSha)||i.reviewRef?.sha!==i.reviewSha||!hex(i.evidenceSha)||
+    !hex(i.controlSha)||!hex(i.policySha)||i.expectedSource?.sourceGeneration!==9||
+    !same(state.source,i.nextSource)||!hex(i.expectedSource.manifestSha)||!hex(i.nextSource.manifestSha)||
+    !Array.isArray(i.impacts)||i.impacts.length!==1||i.impacts[0]?.date!==date||!hex(i.impacts[0].rowsSha))fail();
+ const name='portfolio-owner-'+cfg.epoch+'-publication-'+j.publicationSha+'.json',hits=env.find(name);
+ if(!Array.isArray(hits)||hits.length!==1||hits[0]?.name!==name)fail();
+ const pub=_readJointCashRecord734_(env,cfg,{id:hits[0].id,name,sha:j.publicationSha},'publication');
+ const review=_readJointCashRecord734_(env,cfg,i.reviewRef,'publication-review');
+ const a=review.policyApproval,ready=_readJointCashRecord734_(env,cfg,review.operatingReadinessRef,'operating-readiness-review');
+ // Expired artifacts prove identity only. Execution authority comes separately below.
+ if(a?.lane!=='EXACT_DEC17_ARCHIVE_REPLAY_734'||a.date!==date||a.policyRef?.sha!==i.policySha||
+    a.jointEvidenceRef?.sha!==i.evidenceSha||a.controlSha!==i.controlSha||
+    a.impactSha!==env.hash(c(i.impacts))||
+    pub.sourceEvidenceVerified!==true||review.sourceEvidenceVerified!==true||ready.sourceEvidenceVerified!==true||
+    !same(a.expectedSource,i.expectedSource)||!same(a.nextSource,i.nextSource)||
+    !same(pub.sourceReviewRef,i.reviewRef)||!same(pub.targetDates,[date])||
+    !same(pub.expectedSource,i.expectedSource)||!same(pub.policyApproval,a)||
+    !same(pub.data,review.data)||!same(pub.evidence,review.evidence)||
+    !Array.isArray(review.targets)||review.targets.filter(t=>t.route==='DEVICE'&&t.date===date&&t.confirmed===true&&
+       hex(t.reviewSha)&&same(t.source,state.source)).length!==1||
+    ready.date!==date||!same(ready.source,state.source)||ready.rowsSha!==i.impacts[0].rowsSha||
+    !same(ready.policyApproval,a)||
+    ![pub,review,ready].every(v=>_verifyJointCashRecord734_(env,cfg,v,false)===true))fail();
+ return {date,journal:j,source:state.source,publicationSha:j.publicationSha,reviewSha:i.reviewSha,
+  rowsSha:ready.rowsSha,intentSha:env.hash(c(i))};
+}
+
+function _dec17EvaluationOnlyPermit734_(env,p,b,owner){
+ const fail=()=>{throw Error('DEC17_EVALUATION_PERMIT');},c=_confirmedInputCanonical_;
+ const same=(a,b)=>a!=null&&b!=null&&c(a)===c(b),now=env.now();
+ if(p?.scope!=='DEC17_EVALUATION_ONLY_734'||p.ownerApproved!==true||p.date!==b.date||
+    !/^issue734-comment-[0-9]{6,15}$/.test(p.approvalReceipt||'')||
+    !Number.isSafeInteger(p.approvedAt)||!Number.isSafeInteger(p.expiresAt)||
+    p.approvedAt>now||now>=p.expiresAt||p.expiresAt-p.approvedAt>20*60000||
+    !['fenceReceiptSha','exclusionReceiptSha'].every(k=>/^[a-f0-9]{64}$/.test(owner?.[k]||'')&&p[k]===owner[k])||
+    !same(p.expectedSource,b.source)||p.publicationSha!==b.publicationSha||
+    (p.reviewSha!==undefined&&p.reviewSha!==b.reviewSha)||(p.rowsSha!==undefined&&p.rowsSha!==b.rowsSha)||
+    (p.intentSha!==undefined&&p.intentSha!==b.intentSha))fail();
+ return true;
+}
+
+function _runDec17EvaluationOnly734_(mode,permit,permitSha,b,io){
+ const fail=x=>{throw Error('DEC17_EVALUATION_'+x);};
+ const c=_confirmedInputCanonical_;
+ if(!['EVALUATE','VERIFY'].includes(mode)||!/^[a-f0-9]{64}$/.test(permitSha||'')||
+    permit?.intentSha!==b.intentSha||permit?.rowsSha!==b.rowsSha||permit?.reviewSha!==b.reviewSha)fail('REQUEST');
+ const assert=()=>_dec17EvaluationOnlyPermit734_(io,permit,b,io.guard());
+ const exactState=()=>{
+  const live=io.inspect();
+  if(live.pending!==false||c(live.source)!==c(b.source)||
+     !Number.isSafeInteger(live.rows)||live.rows<0||
+     ![0,1].includes(live.verifiedCount)||!Array.isArray(live.checkpoint)||live.checkpoint.length!==5||
+     live.checkpoint[3]!==b.source.sourceGeneration||live.checkpoint[4]!==b.source.manifestSha)fail('STATE_DRIFT');
+  if((live.verifiedCount===1||live.rows>0)&&!(live.verifiedCount===1&&live.rows>0&&live.rowsSha===b.rowsSha))fail('PARTIAL_SNAPSHOT');
+  return live;
+ };
+ assert();
+ const now=exactState();
+ if(now.verifiedCount===1){
+  if(mode==='VERIFY'){
+   assert();
+   io.closeJournal(now);
+  }
+  return {outcome:mode==='VERIFY'?'EVALUATION_VERIFIED_READBACK':'EVALUATION_ALREADY_PRESENT_NO_WRITE',date:b.date,rows:now.rows};
+ }
+ if(b.journal.state==='VERIFIED_READBACK')fail('VERIFIED_JOURNAL_MISMATCH');
+ if(mode==='VERIFY')return {outcome:'EVALUATION_NOT_SAVED_NO_WRITE',date:b.date};
+ if(io.readClaim()!==null)return {outcome:'EVALUATION_ALREADY_ATTEMPTED_NO_RETRY',date:b.date};
+ assert();
+ const claim={permitSha,intentSha:b.intentSha,startedAt:io.now()};
+ io.writeClaim(claim);
+ if(c(io.readClaim())!==c(claim))fail('CLAIM_UNCERTAIN');
+ // Reverify the digest of the calculator's exact-date rows before the normal
+ // coordinator's first snapshot write. The coordinator's CAS and receipt
+ // implementation stay unchanged. Exceptions never restart the write.
+ io.calculate(now.checkpoint,args=>{
+  assert();
+  const result=io.valuation(args);
+  if(args?.date!==b.date||args?.kind!=='DAILY_CLOSE'||result?.confirmed!==true||
+     !Array.isArray(result.rows)||!result.rows.length||result.rows.some(r=>r[0]!==b.date)||
+     io.hash(c(_verifyIndependentSnapshotRows_(result.rows)))!==b.rowsSha)fail('ROWS_DRIFT');
+  assert();
+  return result;
+ });
+ return {outcome:'EVALUATION_INVOKED_VERIFY_SEPARATELY',date:b.date};
+}
+
+function _withOwnerDec17EvaluationOnly734_(fn){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null');
+ if(!cfg||cfg.projectId!==env.projectId())throw Error('DEC17_EVALUATION_OWNER_PROJECT');
+ const root='confirmed_install_'+cfg.epoch+'_',key=root+'joint_market734_2026-12-17',ctl=root+'control_ref';
+ const c=_confirmedInputCanonical_;
+ return env.withUserLock(()=>{
+  const locked={...env,withUserLock:f=>f()},ports=_makeConfirmedInstalledOwnerPorts_(locked);
+  return ports.ownerIo.withVerifiedReadFence(()=>{
+   const receipt=env.get(ctl),raw=env.get(key);
+   const guard=()=>{
+    const o=ports.ownerIo.readOwnerControl();
+    if(o.ownerVerified!==true||o.routeActive!==true||o.newWritersOpen!==true||o.legacyExcluded!==true||
+       env.get(ctl)!==receipt||env.get(key)!==raw)throw Error('DEC17_EVALUATION_FENCE');
+    return o;
+   };
+   const owner=guard(),port=_confirmedInputGasPort_(cfg),a=_makeConfirmedInputAuthority_(port,cfg);
+   const evidence=_dec17EvaluationOnlyEvidence734_(env,cfg,raw,a.inspect());
+   return fn({env,cfg,root,key,raw,owner,guard,port,a,ports,evidence,c});
+  });
+ });
+}
+
+function _ownerIssueExactDec17EvaluationOnlyGas734_(approval){
+ return _withOwnerDec17EvaluationOnly734_(({env,cfg,owner,guard,evidence:b})=>{
+  const fields={scope:approval?.scope,date:approval?.date,ownerApproved:approval?.ownerApproved,
+   approvalReceipt:approval?.approvalReceipt,approvedAt:approval?.approvedAt,expiresAt:approval?.expiresAt,
+   expectedSource:approval?.expectedSource,publicationSha:approval?.publicationSha,
+   reviewSha:b.reviewSha,rowsSha:b.rowsSha,intentSha:b.intentSha,
+   fenceReceiptSha:owner.fenceReceiptSha,exclusionReceiptSha:owner.exclusionReceiptSha};
+  _dec17EvaluationOnlyPermit734_(env,fields,b,guard());
+  const permitRef=_issueJointCashRecord734_(env,cfg,'joint-dec17-evaluation-only-permit-734',fields);
+  guard();
+  return {outcome:'EVALUATION_PERMIT_ISSUED_NO_FINANCIAL_WRITE',date:b.date,permitRef};
+ });
+}
+function _ownerRunExactDec17EvaluationOnlyGas734_(req){
+ if(!req||!['EVALUATE','VERIFY'].includes(req.mode)||Object.keys(req).some(k=>!['mode','permitRef'].includes(k)))
+  throw Error('DEC17_EVALUATION_REQUEST');
+ return _withOwnerDec17EvaluationOnly734_(({env,cfg,root,key,raw,guard,port,a,ports,evidence:b,c})=>{
+  const p=_readJointCashRecord734_(env,cfg,req.permitRef,'joint-dec17-evaluation-only-permit-734');
+  _dec17EvaluationOnlyPermit734_(env,p,b,guard());
+  const auth={epoch:cfg.epoch,credential:ports.operatingIo.readOwnerCredential()};
+  const writer=_makeConfirmedInputSnapshotWriter_(a.io,cfg);
+  const runtime=_openConfirmedPortfolioGasRuntime_(cfg),claimKey=root+'exact_dec17_evaluation_only_attempt_734';
+  return _runDec17EvaluationOnly734_(req.mode,p,req.permitRef.sha,b,{
+   now:env.now,hash:env.hash,guard,
+   inspect(){
+    const observation=runtime.readObservationProgress(auth,{source:b.source,dates:[b.date]});
+    const local=a.io.lock(()=>{
+     const source=a.io.readVerifiedInputForDashboard().source;
+     const pending=port.getPending()!==null,snapshot=a.io.readState();
+     return {source,pending,snapshot};
+    });
+    const rows=local.snapshot.rows.filter(r=>r[0]===b.date);
+    if(c(local.source)!==c(observation.source)||local.snapshot.generation!==observation.checkpoint[1]||
+       local.snapshot.digest!==observation.checkpoint[2]||
+       (observation.verifiedCount===1&&c(local.snapshot.source)!==c(b.source)))throw Error('DEC17_EVALUATION_READBACK_DRIFT');
+    return {source:observation.source,pending:local.pending,checkpoint:observation.checkpoint,rows:rows.length,
+     rowsSha:env.hash(c(rows)),verifiedCount:observation.verifiedCount};
+   },
+   readClaim:()=>JSON.parse(env.get(claimKey)||'null'),
+   writeClaim(claim){guard();if(env.get(claimKey)!==null)throw Error('DEC17_EVALUATION_CLAIM_EXISTS');env.set(claimKey,JSON.stringify(claim));},
+   valuation:_makeConfirmedFinancialCalculator_(),
+   calculate(checkpoint,calculator){
+    return _makeConfirmedCalculationCoordinator_(writer,env.hash,calculator).run({...auth,
+     kind:'DAILY_CLOSE',date:b.date,expectedSource:b.source,checkpoint});
+   },
+   closeJournal(){
+    guard();
+    if(b.journal.state==='VERIFIED_READBACK')return;
+    const next=JSON.stringify({...b.journal,state:'VERIFIED_READBACK',verifiedAt:env.now(),evaluationPermitSha:req.permitRef.sha});
+    if(env.get(key)!==raw)throw Error('DEC17_EVALUATION_JOURNAL_DRIFT');
+    env.set(key,next);
+    if(env.get(key)!==next)throw Error('DEC17_EVALUATION_JOURNAL_UNCERTAIN');
+   }
+  });
+ });
+}

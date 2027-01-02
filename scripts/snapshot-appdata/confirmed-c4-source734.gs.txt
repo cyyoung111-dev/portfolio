@@ -1,0 +1,151 @@
+// Shared transport health is independent of exact economic obligations.
+// A denied contract/route is never retried or silently switched. The approved
+// route, exact source/date/RAW binding and Writer checks remain mandatory.
+function _makeC4TransportHealth734_(hash,epoch,clock,initial=[]){
+ const c=_confirmedInputCanonical_,h=x=>hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),
+  ok=(v,k)=>{if(!v)throw Error('C4_TRANSPORT_'+k);};
+ const forever=Number.MAX_SAFE_INTEGER,holds=new Map(),seen=new Set();
+ ok(Array.isArray(initial)&&initial.length<=32,'INDEX');
+ for(const row of initial){
+  ok(Array.isArray(row)&&row.length===3&&hex(row[0])&&Number.isSafeInteger(row[1])&&row[1]>=0&&
+   ['DENIED','BLOCKED','BACKOFF'].includes(row[2])&&(row[2]!=='BACKOFF')===(row[1]===forever)&&!seen.has(row[0]),'ROW');
+  seen.add(row[0]);if(row[1]>clock())holds.set(row[0],row);
+ }
+ function key(s){
+  ok(s&&typeof s.source==='string'&&hex(s.contractSha),'SPEC');
+  return h([epoch,s.source,s.contractSha,s.inbox?'PINNED_RECEIPT':s.navChannel??'DEFAULT']);
+ }
+ function until(s){return holds.get(key(s))?.[1]??0;}
+ function denied(s){return holds.get(key(s))?.[2]==='DENIED';}
+ function blocked(s){return holds.get(key(s))?.[2]==='BLOCKED';}
+ function note(s,v){
+  const k=key(s),n=clock();
+  for(const [id,r] of holds)if(r[1]<=n)holds.delete(id);
+  const old=holds.get(k);
+  if(old&&old[2]!=='BACKOFF'||!['DENIED','BLOCKED','BACKOFF'].includes(v?.transportState))return false;
+  const end=v.transportState!=='BACKOFF'?forever:Math.max(n+s.retryMs,Number.isSafeInteger(v.retryAfter)?v.retryAfter:0);
+  ok(Number.isSafeInteger(end)&&end>n&&(v.transportState!=='BACKOFF'||end<forever),'TIME');
+  if(old&&old[1]>=end)return false;
+  if(!old&&holds.size>=32)throw Error('C4_TRANSPORT_CAPACITY');
+  holds.set(k,[k,end,v.transportState]);return true;
+ }
+ function snapshot(){const n=clock();return [...holds.values()].filter(r=>r[1]>n).sort((a,b)=>a[0].localeCompare(b[0]));}
+ return {key,until,denied,blocked,note,snapshot};
+}
+function _c4SourceTransportOutcome734_(res){
+ const status=res?.status,reason=res?.reason;
+ if([401,403].includes(status))return {status:'DENIED',transportState:'DENIED'};
+ if(reason==='ROUTE_CONTRACT_HELD')return {status:'TRANSIENT',transportState:'BLOCKED'};
+ if(reason==='SCOPE_OR_BUDGET')return {status:'DEFERRED'};
+ if(status===429||['PROVIDER_TIMEOUT','TRANSPORT_UNAVAILABLE','SHARED_SESSION_HELD'].includes(reason))
+  return {status:'TRANSIENT',transportState:'BACKOFF',retryAfter:res.retryAfter??0};
+ if(status>=500)return {status:'TRANSIENT',retryAfter:res.retryAfter??0};
+ if(status===204)return {status:'UNPUBLISHED'};
+ return null;
+}
+// C4 common source obligations, independent from the old operating dispatcher.
+// Adapters authenticate provider/calendar/authority and exact RAW receipts.
+// No direct provider fetch, trigger or financial write in this candidate.
+function _makeC4Source734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b);
+ const fail=k=>{throw Error('C4_SOURCE_'+k);},ok=(v,k)=>{if(!v)fail(k);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),day=_makeConfirmedCanonicalDayValidator_();
+ const ref=r=>r&&typeof r.kind==='string'&&hex(r.sha);
+ const states=['DUE','WAIT','SATISFIED','DENIED','REPLAY'];
+ ok(cfg&&typeof cfg.epoch==='string'&&['hash','now','verifyRequired','verifyScope','read','compareAndSet','verifyReceipt','verifyRecovery','readWorkKey','materializePeriod'].every(k=>typeof io[k]==='function'),'PORT');
+ function spec(s){
+  ok(s&&day(s.date)&&typeof s.asset==='string'&&s.asset&&typeof s.source==='string'&&s.source&&
+   hex(s.contractSha)&&hex(s.calendarSha)&&Number.isSafeInteger(s.firstDue)&&Number.isSafeInteger(s.retryMs)&&s.retryMs>0,'SPEC');
+  const key=h([cfg.epoch,s.asset,s.source,s.date,s.contractSha,s.calendarSha]);return {...s,key};
+ }
+ function required(plan){
+  const x=io.verifyRequired(plan);
+  ok(x&&x.verified===true&&day(x.date)&&hex(x.basisSha)&&Array.isArray(x.specs)&&x.specs.length<=128,'REQUIRED');
+  const specs=x.specs.map(spec).sort((a,b)=>a.key.localeCompare(b.key));
+  ok(specs.every(s=>s.date===x.date)&&new Set(specs.map(s=>s.key)).size===specs.length,'REQUIRED_SET');
+  return {...x,specs};
+ }
+ function state(s){
+  const x=io.read(s.key);
+  if(!x)return {key:s.key,state:'DUE',revision:0,nextDue:s.firstDue,ref:null,receiptSha:null};
+  ok(x.key===s.key&&states.includes(x.state)&&Number.isSafeInteger(x.revision)&&Number.isSafeInteger(x.nextDue)&&
+   (x.ref===null||ref(x.ref))&&(x.observedAt===undefined||Number.isSafeInteger(x.observedAt)),'STATE');
+  return x;
+ }
+ function due(plan,scope,max=32,budget=null){
+  const r=required(plan),now=io.now(),g=io.verifyScope(scope,now);
+  ok(Number.isSafeInteger(max)&&max>0&&max<=32,'BUDGET');
+  if(!g||g.verified!==true||g.scope!=='C4_SOURCE_READ734'||g.until<=now)return [];
+  const eligible=[];
+  for(const s of r.specs){const x=state(s);
+   if(['DUE','WAIT'].includes(x.state)&&x.nextDue<=now&&g.keys.includes(s.key)&&(typeof io.routeUntil!=='function'||io.routeUntil(s)<=now))eligible.push({spec:s,state:x});
+  }
+  eligible.sort((a,b)=>a.state.nextDue-b.state.nextDue||a.spec.key.localeCompare(b.spec.key));
+  if(!budget)return eligible.slice(0,max);
+  ok(Number.isSafeInteger(budget.hardEnd)&&Number.isSafeInteger(budget.safeTailMs)&&budget.safeTailMs>=10000,'EXECUTION_BUDGET');
+  let left=Math.max(0,Math.min(budget.hardEnd,g.until)-now-budget.safeTailMs),out=[];
+  for(const x of eligible){
+   // No assumed provider batch support. The verified plan supplies a measured
+   // conservative per-request cost; unknown tasks wait for a budgeted probe.
+   const estimate=x.spec.pollCostMs;
+   if(!Number.isSafeInteger(estimate)||estimate<=0||estimate>left)continue;
+   out.push(x);left-=estimate;if(out.length===max)break;
+  }
+  return out;
+ }
+ function accept(s0,scope,receipt){
+  const s=spec(s0),now=io.now(),g=io.verifyScope(scope,now);
+  ok(g?.verified===true&&g.scope==='C4_SOURCE_READ734'&&g.until>now&&g.keys.includes(s.key),'SCOPE');
+  const v=io.verifyReceipt(s,receipt,g);ok(v?.verified===true&&v.key===s.key&&day(v.sourceDate)&&hex(v.sha)&&
+   ['AVAILABLE','CARRY','UNPUBLISHED','TRANSIENT','DENIED','CORRECTION'].includes(v.status),'RECEIPT');
+  const before=state(s);
+  if(before.receiptSha===v.sha)return {status:'NO_CHANGE',state:before.state};
+  if(before.state==='DENIED')return {status:'DENIED',candidate:true};
+  let next={...before,revision:before.revision+1,receiptSha:v.sha};
+  if(v.status==='AVAILABLE'||v.status==='CARRY'){
+   ok(ref(v.ref)&&v.official===true&&(v.status==='AVAILABLE'?v.sourceDate===s.date:
+    v.sourceDate<=s.date&&v.calendarCarryVerified===true),'SOURCE_DATE');
+   if(before.state==='SATISFIED'&&(!same(before.ref,v.ref)||before.sourceDate!==v.sourceDate)){
+    next={...next,state:'REPLAY',correctionRef:v.ref,impactFrom:v.impactFrom&&day(v.impactFrom)?v.impactFrom:s.date};
+   }else if(before.state==='REPLAY')return {status:'REPLAY_REQUIRED',from:before.impactFrom,candidate:true};
+   else next={...next,state:'SATISFIED',ref:v.ref,sourceDate:v.sourceDate,nextDue:Number.MAX_SAFE_INTEGER,...(Number.isSafeInteger(v.observedAt)?{observedAt:v.observedAt}:{})};
+  }else if(v.status==='CORRECTION'){
+   ok(ref(v.ref)&&day(v.impactFrom)&&v.impactFrom<=s.date,'CORRECTION');
+   next={...next,state:'REPLAY',correctionRef:v.ref,impactFrom:v.impactFrom};
+  }else if(before.state==='SATISFIED'||before.state==='REPLAY'){
+   // A failed later refresh cannot invalidate earlier accepted evidence.
+   return {status:'KEEP_VERIFIED',state:before.state,candidate:true};
+  }else if(v.status==='DENIED')next={...next,state:'DENIED',nextDue:Number.MAX_SAFE_INTEGER};
+  else next={...next,state:'WAIT',nextDue:Math.max(now+s.retryMs,Number.isSafeInteger(v.retryAfter)?v.retryAfter:0)};
+  ok(io.compareAndSet(s.key,before.revision,next)===true,'STATE_CAS');
+  return {status:next.state,candidate:true};
+ }
+ function reopen(s0,scope,recovery){
+  const s=spec(s0),before=state(s),now=io.now(),g=io.verifyScope(scope,now);
+  ok(before.state==='DENIED'&&g?.verified===true&&g.scope==='C4_SOURCE_READ734'&&g.until>now&&g.keys.includes(s.key)&&io.verifyRecovery(s,before,recovery,g)===true,'RECOVERY_SCOPE');
+  const next={...before,revision:before.revision+1,state:'DUE',nextDue:now,receiptSha:null};
+  ok(io.compareAndSet(s.key,before.revision,next)===true,'STATE_CAS');return {status:'DUE',candidate:true};
+ }
+ function work(plan,expectedHead){
+  const r=required(plan),items=r.specs.map(s=>({s,x:state(s)}));
+  const corrections=items.filter(x=>x.x.state==='REPLAY').map(x=>x.x.impactFrom);
+  if(corrections.length)return {status:'REPLAY',from:corrections.sort()[0]};
+  if(items.some(x=>x.x.state!=='SATISFIED'))return {status:'WAIT'};
+  const bindings=items.map(x=>({key:x.s.key,receiptSha:x.x.receiptSha,sourceDate:x.x.sourceDate,ref:x.x.ref}));
+  const sourceRefs=[...new Map(bindings.map(x=>[c(x.ref),x.ref])).values()],seal=r.seal===true,publish=r.publish!==false;
+  // The required basis is verified against exact master/ledger/source generation.
+  // Authorization lease or observation time is NOT part of work identity.
+  const workSha=h([cfg.epoch,r.date,r.basisSha,bindings,seal,publish]);
+  const old=expectedHead?io.readWorkKey(expectedHead):null;
+  if(old?.verified===true&&old.date===r.date&&old.workSha===workSha)
+   return {status:'READY',scope:'C4_ISOLATED734',verified:true,date:r.date,base:expectedHead,workSha,sourceRefs,changes:{},seal,publish};
+  const material=io.materializePeriod(r,items.map(x=>({spec:x.s,ref:x.x.ref,sourceDate:x.x.sourceDate,receiptSha:x.x.receiptSha})),expectedHead);
+  ok(material?.verified===true&&material.basisSha===r.basisSha&&material.date===r.date&&material.changes&&same(material.base??null,expectedHead??null),'MATERIALIZE');
+  const rawRefs=material.rawRefs??[];ok(Array.isArray(rawRefs)&&rawRefs.every(ref),'RAW_CLOSURE');
+  const closure=[...new Map(sourceRefs.concat(rawRefs).map(r=>[c(r),r])).values()];ok(closure.length<=512,'RAW_CLOSURE_PAGE');
+  return {status:'READY',scope:'C4_ISOLATED734',verified:true,date:r.date,base:expectedHead??null,workSha,
+   sourceRefs:closure,changes:material.changes,seal,publish,migration:material.migration===true,
+   ...(material.opening?{opening:material.opening}:{})};
+ }
+ return {due,accept,reopen,work};
+}

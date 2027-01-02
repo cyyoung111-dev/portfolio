@@ -1,0 +1,142 @@
+// C4 account display checkpoint: exact old per-account economic reducer,
+// no allocation of unexplained residual amounts.
+function _c4AccountProjection734_(opening,ledgerRows,codeRows,rows,date){
+ const fail=()=>{throw Error('C4_ACCOUNT_INPUT')};
+ if(!Array.isArray(ledgerRows)||!Array.isArray(codeRows)||!Array.isArray(rows)||!date)fail();
+ const masters=new Map(),bad=new Set(opening?.bad||[]),groups=new Map();
+ if(opening){if(!Array.isArray(opening.groups)||!Array.isArray(opening.bad))fail();for(const [code,entries] of opening.groups)groups.set(code,new Map(entries.map(([k,v])=>[k,{...v}])));}
+ for(const r of codeRows)if(Array.isArray(r)&&typeof r[0]==='string')masters.set(r[0],{type:typeof r[2]==='string'&&r[2].trim()?r[2].trim():'미확인',sector:typeof r[3]==='string'&&r[3].trim()?r[3].trim():'미확인'});
+ const ledger=ledgerRows.map((row,index)=>({row,index})).filter(x=>Array.isArray(x.row)&&typeof x.row[0]==='string'&&x.row[0]<=date)
+  .sort((a,b)=>a.row[0].localeCompare(b.row[0])||a.index-b.index);
+ for(const {row:r} of ledger){
+  const code=r[4],account=typeof r[2]==='string'?r[2].trim():'';
+  if(typeof code!=='string'||!code)continue;
+  if(!account||account.length>100){bad.add(code);continue;}
+  let byAccount=groups.get(code);if(!byAccount){byAccount=new Map();groups.set(code,byAccount);}
+  let h=byAccount.get(account);if(!h){h={qty:0,cost:0};byAccount.set(account,h);}
+  const q=r[5],price=r[6],ratio=r[9];
+  if(r[1]==='buy'&&Number.isFinite(q)&&q>0&&Number.isFinite(price)&&price>=0){h.qty+=q;h.cost+=q*price;}
+  else if(r[1]==='sell'&&Number.isFinite(q)&&q>0){
+   if(h.qty<=0||q>h.qty+0.0001){bad.add(code);continue;}
+   const sold=Math.min(q,h.qty);h.cost-=sold*h.cost/h.qty;h.qty-=sold;
+   if(h.qty<0.0001){h.qty=0;h.cost=0;}
+  }else if(['split','reverse_split'].includes(r[1])&&Number.isFinite(ratio)&&ratio>0){
+   if(h.qty>0)h.qty=r[1]==='split'?h.qty*ratio:h.qty/ratio;
+  }else{bad.add(code);}
+  if(!Number.isFinite(h.qty)||!Number.isFinite(h.cost)||h.qty<0||h.cost<-.01)bad.add(code);
+ }
+ const metadata=[],accountRows=[],verifiedCodes=[],unverifiedCodes=[];
+ for(const r of rows){
+  const code=r[1],m=masters.get(code)||{type:'미확인',sector:'미확인'};
+  metadata.push({code,...m});
+  const list=[...(groups.get(code)||new Map())].filter(([,h])=>h.qty>0.0001);
+  if(bad.has(code)||!list.length){unverifiedCodes.push(code);continue;}
+  const fund=/^F\d{5}$/.test(code);
+  if(fund&&list.length!==1){unverifiedCodes.push(code);continue;}
+  const projected=list.map(([account,h])=>{
+   const qty=fund?r[3]:Math.round(h.qty*10000)/10000,cost=Math.round(h.cost),value=fund?r[7]:Math.round(r[6]*qty);
+   return {account,code,name:r[2],...m,qty,cost,price:r[6],value,pnl:value-cost,source:r[10]};
+  });
+  const qty=Math.round(projected.reduce((v,x)=>v+x.qty,0)*10000)/10000,cost=projected.reduce((v,x)=>v+x.cost,0),
+   value=projected.reduce((v,x)=>v+x.value,0),pnl=projected.reduce((v,x)=>v+x.pnl,0);
+  if(qty!==r[3]||cost!==r[5]||value!==r[7]||pnl!==r[8]||projected.some(x=>![x.qty,x.cost,x.value,x.pnl].every(Number.isFinite)||x.cost<0||x.value<0)){
+   unverifiedCodes.push(code);continue;
+  }
+  verifiedCodes.push(code);accountRows.push(...projected);
+ }
+ return {state:{bad:[...bad],groups:[...groups].map(([code,m])=>[code,[...m]])},
+  projection:{date,metadata,accountRows,verifiedCodes,unverifiedCodes}};
+}
+
+// The hot view contains at most current month daily summaries and latest rows.
+// Older history/trade/dividend drilldowns are selected by period and verified
+// by the read-only adapter; no cumulative ledger or secret data in this view.
+function _makeC4CompactDisplay734_(input){
+ const fail=()=>{throw Error('C4_DISPLAY_INPUT');};
+ if(!input||!Array.isArray(input.rows)||!input.account||typeof input.date!=='string'||typeof input.month!=='string')fail();
+ const sum=i=>input.rows.reduce((a,r)=>a+r[i],0),latest={date:input.date,cost:sum(5),value:sum(7),pnl:sum(8),count:input.rows.length};
+ if(![latest.cost,latest.value,latest.pnl].every(Number.isFinite))fail();
+ const prior=input.previous;
+ const history=prior?.month===input.month&&Array.isArray(prior.history)?prior.history.filter(r=>r.date!==input.date&&r.date<input.date):[];
+ history.push(latest);history.sort((a,b)=>a.date.localeCompare(b.date));
+ if(history.length>31||history.some(x=>x.date.slice(0,7)!==input.month))fail();
+ return {schema:2,scope:'C4_CANDIDATE_READ_ONLY',month:input.month,date:input.date,latest,history,
+  positions:input.rows.map(r=>r.slice(0,11)),
+  accountRows:input.account.accountRows,metadata:input.account.metadata,
+  verifiedCodes:input.account.verifiedCodes,unverifiedCodes:input.account.unverifiedCodes,
+  attribution:input.attribution,
+  returnPct:latest.cost?Number((latest.pnl/latest.cost*100).toFixed(2)):0,candidate:true};
+}
+function _c4PeriodTrades734_(ledger,date){
+ if(!Array.isArray(ledger))throw Error('C4_DISPLAY_TRADES');
+ return ledger.filter(r=>Array.isArray(r)&&typeof r[0]==='string'&&r[0]<=date)
+  .map(r=>({date:r[0],tradeType:r[1],acct:r[2],name:r[3],code:r[4],qty:r[5],price:r[6],assetType:r[7],ratio:r[9],fractionalCash:r[10]}));
+}
+
+// Compact derived projection, not a duplicate ledger. Exact economic values
+// are kept in the immutable financial commit; this is rebuilt and checked on
+// independent restore. Column order is fixed. No trade IDs or raw source data.
+const C42_MONTH_TRADE_FIELDS_=['date','tradeType','acct','name','code','qty','price','assetType','ratio','fractionalCash'];
+function _c42MonthProjection734_(ledger,date){
+ return {schema:1,month:date.slice(0,7),date,rows:_c4PeriodTrades734_(ledger,date).map(r=>C42_MONTH_TRADE_FIELDS_.map(k=>r[k]))};
+}
+function _c42ProjectionTrades734_(p){
+ if(p?.schema!==1||!Array.isArray(p.rows)||!p.rows.every(r=>Array.isArray(r)&&r.length===C42_MONTH_TRADE_FIELDS_.length))throw Error('C42_MONTH_PROJECTION');
+ return p.rows.map(r=>Object.fromEntries(C42_MONTH_TRADE_FIELDS_.map((k,i)=>[k,r[i]])));
+}
+// Authenticated read-only API candidate. No provider, writer or triggers.
+// Month pointer adapter must use exact indexed month (not scan preceding years).
+function _makeC4ReadApi734_(io,cfg){
+ const c=_confirmedInputCanonical_,fail=k=>{throw Error('C4_READ_'+k);};
+ if(!io||!cfg||!['authenticate','hash','readHead','readLocal','readMonthPointer','readDividendsMonth'].every(k=>typeof io[k]==='function'))fail('PORT');
+ function read(r){
+  if(!r||!/^[a-f0-9]{64}$/.test(r.sha))fail('REF');
+  const text=io.readLocal(r);if(typeof text!=='string'||io.hash(text)!==r.sha)fail('READBACK');
+  const a=JSON.parse(text);if(c(a)!==text||a.epoch!==cfg.epoch||a.kind!==r.kind)fail('ENVELOPE');return a.body;
+ }
+ function request(req){
+  if(!req||io.authenticate(req.token)!==true)return {status:'AUTH_REQUIRED',readOnly:true};
+  if(!['LATEST','MONTH'].includes(req.action))return {status:'INVALID_ACTION',readOnly:true};
+  io.beginInvocation?.();const snap=io.readSnapshot?.(),head=snap?snap.head:io.readHead();if(!head)return {status:'WAIT',readOnly:true};
+  const fast=req.action==='LATEST'?snap?.view:null;
+  if(fast&&fast.headSha!==head.sha)fail('STALE_PROJECTION');
+  if(req.action==='MONTH'){
+   if(typeof req.month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(req.month))return {status:'INVALID_MONTH',readOnly:true};
+   const current=snap?.view;
+   if(current&&current.headSha!==head.sha)fail('STALE_PROJECTION');
+   // Historical pointers are separately verified by the exact month index;
+   // if unavailable, use the existing month manifest and delta expansion.
+   const historic=current?.month&&req.month<current.month?io.readMonthDisplayPointer?.(req.month):null;
+   const p=current?.month===req.month?current:(historic?.verified===true?historic:null);
+   if(p&&p.month===req.month&&/^[a-f0-9]{64}$/.test(p.monthProjectionSha??'')&&p.display?.kind==='display'&&(p.monthProjectionStorage==='DISPLAY'||p.monthProjectionStorage==='CONTROL'&&p.monthProjection)){
+    const v=read(p.display),m=p.monthProjectionStorage==='CONTROL'?p.monthProjection:v.monthProjection;
+    if(v.scope!=='C4_CANDIDATE_READ_ONLY'||v.month!==req.month||m?.month!==req.month||m.date!==p.ledgerCutoff||
+      !Array.isArray(m.rows)||io.hash(c(m))!==p.monthProjectionSha)fail('MONTH_PROJECTION');
+    const dividends=io.readDividendsMonth(req.month);
+    return {status:'OK',month:req.month,date:m.date,history:v.history,trades:_c42ProjectionTrades734_(m),
+     dividends:dividends?.verified===true?dividends.rows:null,dividendState:dividends?.verified===true?'VERIFIED':'UNCONFIRMED',readOnly:true,candidate:true};
+   }
+  }
+  const m=fast?{schema:'C4_PACKED_COMMIT_V1',display:fast.display}:read(head);if(!['C4_MONTH_COMMIT_V1','C4_PACKED_COMMIT_V1'].includes(m.schema))fail('HEAD');
+  if(req.action==='LATEST'){
+   if(req.knownSha!==undefined&&(!/^[a-f0-9]{64}$/.test(req.knownSha)))return {status:'INVALID_CACHE_HINT',readOnly:true};
+   if(req.knownSha===m.display.sha)return {status:'NOT_MODIFIED',sha:m.display.sha,readOnly:true,candidate:true};
+   const view=read(m.display);if(view.scope!=='C4_CANDIDATE_READ_ONLY')fail('VIEW');
+   const {monthProjection,...publicView}=view;
+   return {status:'OK',sha:m.display.sha,view:publicView,readOnly:true,candidate:true};
+  }
+  if(typeof req.month!=='string'||!/^\d{4}-(0[1-9]|1[0-2])$/.test(req.month))return {status:'INVALID_MONTH',readOnly:true};
+  const pointer=req.month===m.month?head:io.readMonthPointer(req.month);
+  if(!pointer)return {status:'UNAVAILABLE',readOnly:true,candidate:true};
+  const period=_c41Expand734_(read(pointer),read);if(period.month!==req.month)fail('PERIOD_INDEX');
+  const ledger=period.schema==='C4_PACKED_COMMIT_V1'?period.period.ledger:read(period.components.ledger),view=read(period.display),summary=period.monthSummary?read(period.monthSummary):null;
+  const dividends=io.readDividendsMonth(req.month);
+  // Dividends have their own verified evidence. Missing data is unknown,
+  // not zero, and cannot alter financial confirmation.
+  return {status:'OK',month:req.month,date:period.date,
+   history:summary?.history??(view.month===req.month?view.history:[]),
+   trades:_c4PeriodTrades734_(ledger.data,period.date),dividends:dividends?.verified===true?dividends.rows:null,
+   dividendState:dividends?.verified===true?'VERIFIED':'UNCONFIRMED',readOnly:true,candidate:true};
+ }
+ return {request};
+}

@@ -1,0 +1,57 @@
+{
+  "scope": "ISSUE734_DEC17_PUBLICATION_ARCHIVE_AND_READBACK_SELECTIVE_CANDIDATE",
+  "base": "cc001e240ab50271fd7624a937287eef6fb328e3",
+  "installed": false,
+  "liveSourceMustMatch": true,
+  "readbackCannotRepublish": true,
+  "functions": [
+    {
+      "name": "_openJointGenerationRebind734_",
+      "expectedPreviousCandidateSha256": "46e6ff21f5af881ed73a9b218332146ec789d30ff45ec4eb7762e9b377d99a43",
+      "candidateSha256": "d69b9fed844080475e2359aec34ce7315787f562828deef7ea3fd2a037551ca0",
+      "candidateFile": "confirmed-source-publication.gs.txt"
+    },
+    {
+      "name": "_qualifyDec17PublicationArchiveRead734_",
+      "expectedPreviousCandidateSha256": null,
+      "candidateSha256": "e209f9cce5e37a1500b818063189503e9a1fa0f4f67fb4ca6bde73a08cd818ec",
+      "candidateFile": "confirmed-exact-dec17-publication-binding.gs.txt"
+    },
+    {
+      "name": "_dec17PublicationArchivedPlanMatches734_",
+      "expectedPreviousCandidateSha256": null,
+      "candidateSha256": "fac0c0080db80238ab0ad37dec225944787096bebe46526ef33484f7410f9452",
+      "candidateFile": "confirmed-exact-dec17-publication-binding.gs.txt"
+    },
+    {
+      "name": "_resolveDec17PublicationArchiveRead734_",
+      "expectedPreviousCandidateSha256": "3b305f37c9da799909653e01ca3cd802b8ef0a7228c165f038fffa31f77d39ca",
+      "candidateSha256": "1d876d621ff4aae669c54806413332d696033b82b6b7d916dab8ccdbe3550e39",
+      "candidateFile": "confirmed-exact-dec17-publication-binding.gs.txt"
+    },
+    {
+      "name": "_readDec17FreshManualPolicy734_",
+      "expectedPreviousCandidateSha256": "ff6b6ff64344a212a02a3b19fb148c22153c704c926048b6f426090cec741f78",
+      "candidateSha256": "1a64d6a180b31589e13b35cf3dc4dd38aa7687ece14502e7f0a260bea1b173fc",
+      "candidateFile": "confirmed-exact-dec17-publication-binding.gs.txt"
+    },
+    {
+      "name": "_ownerIssueDec17FreshPublicationGas734_",
+      "expectedPreviousCandidateSha256": "c8a0f3bdb5d296ee8affa85f9f04a72f4f53b8170a533c7e639a0de8dcbae7d5",
+      "candidateSha256": "1ee6c7f04b5c332a4933116773f6f0d7c1e7bce195ab8976cd4680489c29bd94",
+      "candidateFile": "confirmed-exact-dec17-publication-binding.gs.txt"
+    },
+    {
+      "name": "_matchDec17PublicationJournal734_",
+      "expectedPreviousCandidateSha256": null,
+      "candidateSha256": "621d29bd92b94d96666eeb7bea6f34ec09d0ee9c611bd4c584574d23deae469e",
+      "candidateFile": "confirmed-joint-recovery-operating-dec17.gs.txt"
+    },
+    {
+      "name": "_ownerExecuteJointScheduledCashGas734_",
+      "expectedPreviousCandidateSha256": "367136a08046db5a33652ac6f8d4073c79b0c78c4a6ad53b34b57d2c1c9d8efe",
+      "candidateSha256": "feef1ad0b6742ac81b5dd4ce2fe4d8f85db8c3c6f7f13ea7bbc48f940172fa18",
+      "candidateFile": "confirmed-joint-recovery-operating-dec17.gs.txt"
+    }
+  ]
+}

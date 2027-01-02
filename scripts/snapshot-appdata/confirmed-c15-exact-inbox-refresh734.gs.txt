@@ -1,0 +1,165 @@
+// Isolated candidate: same-plan exact prior-date inbox window refinement.
+// It does not install code, mutate pins, collect providers, open a writer,
+// create triggers, or issue owner or financial approvals. A new reviewed
+// metadata transaction must bind the recipe, independently verify readback
+// and open the existing control pointer last. The existing stored-input-only
+// successor is NOT used to authorize provider work.
+function _prepareC15ExactInboxRefresh734_(s,r,io){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),h=x=>io.hash(c(x));
+ const fail=reason=>({outcome:'HELD',reason,financialWrites:0,triggerChanged:false});
+ const hex=v=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
+ const day=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v+'T00:00:00Z'))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
+ if(!s||!r||!io||typeof io.verifyMailbox!=='function'||typeof io.verifyProviderDay!=='function'||typeof io.verifyRestore!=='function')return fail('PORT');
+ const now=io.now(),today=new Date(now+32400000).toISOString().slice(0,10),a=s.approval,w=s.work,active=s.active;
+ if(!Number.isSafeInteger(now)||!day(r.targetDate)||r.targetDate>=today||r.runDay!==today||today>='2027-01-01'||
+    s.pending!==false||s.noInFlightWriter!==true||s.noUnresolvedClaim!==true||!s.head||!s.source||
+    !Array.isArray(s.inventory)||s.inventory.length!==3||new Set(s.inventory.map(x=>x.handler)).size!==3||
+    !['runConfirmedC15Dispatcher734','ownerRefreshSingleWriterClock734','runConfirmedPortableBackup2230'].every(n=>s.inventory.some(x=>x.handler===n))||
+    !a||a.scope!=='C15_EXACT_SCHEDULE_734'||a.operationMode!=='C_ONLY'||a.ownerApproved!==true||!hex(a.ref?.sha)||
+    !w||!same(w.source,s.restore?.source)||!Number.isSafeInteger(a.revision)||a.revision!==w.revision||
+    !Array.isArray(a.windows)||!Array.isArray(w.tasks)||a.windows.length!==w.tasks.length||
+    !same(w.tasks,a.windows.map(x=>({...x,windowSha:h(x)})))||
+    !active?.eligible||!Array.isArray(active.plan?.jobs)||active.outcome!=='ACTIVE_PLAN_VERIFIED'||!same(a.active,active.planRef)||!same(a.policyRef,active.policyRef)||
+    !same(a.activation,active.activationRef)||a.consumerSha!==s.consumerSha||!hex(s.consumerSha)||!same(a.workRef,s.workRef)||
+    !same(a.registryRef,s.registryRef)||!Number.isSafeInteger(s.controlUntil)||s.controlUntil<=now||!Number.isSafeInteger(a.expiresAt)||a.expiresAt<=now||a.expiresAt>active.expiresAt||
+    r.scope!=='C15_EXACT_SAME_PLAN_INBOX_REFRESH_734'||r.ownerApproved!==true||
+    !/^issue734-comment-[1-9]\d*$/.test(r.approvalReceipt||'')||!Number.isSafeInteger(r.approvedAt)||r.approvedAt>now||
+    !same(r.expectedHead,s.head)||!same(r.expectedSource,s.source)||r.previousApprovalSha!==a.ref.sha||
+    !same(r.planRef,active.planRef)||!same(r.policyRef,active.policyRef)||!same(r.activationRef,active.activationRef)||
+    r.consumerSha!==s.consumerSha||r.expiresAt!==a.expiresAt||io.verifyRestore(s.restore,s) !== true)return fail('CURRENT_AUTHORITY');
+ // Do not accept expired or already acknowledged windows by omitting them.
+ // Another separately reviewed reconciliation must resolve these first.
+ if(a.windows.some(x=>x.deadline<=now||x.expiresAt>a.expiresAt||x.fullRole!==false||x.planSha!==active.planRef.sha))return fail('WINDOW_BASELINE');
+ const target=x=>x.date===r.targetDate&&x.runDay===today;
+ const select=(route,lane)=>a.windows.filter(x=>target(x)&&x.route===route&&x.lane===lane);
+ const nav=select('C_MARKET_DATE','runPortfolioMorningKrxBackfill0845'),joint=select('C_JOINT_DATE','runPendingTradeSnapshotRebuild'),evaluation=select('C_EVALUATE_DATE','runPendingTradeSnapshotRebuild');
+ if(nav.length!==1||joint.length!==1||evaluation.length!==1||nav[0].sourceKind!=='NAV'||
+    !Array.isArray(nav[0].navCodes)||!same(nav[0].navCodes.slice().sort(),['F00001','F00002'])||
+    !same(r.windowShas,[nav[0],joint[0],evaluation[0]].map(h))||
+    a.windows.some(x=>target(x)&&x.route==='EARLY_NAV'))return fail('EXACT_WINDOWS');
+ if(![r.earliest,r.deadline,r.costMs].every(Number.isSafeInteger)||r.earliest<r.approvedAt||r.earliest<Date.parse(today+'T06:00:00+09:00')||
+    r.deadline>nav[0].earliest||r.costMs<=0||Math.max(now,r.earliest)+r.costMs>=r.deadline||
+    r.earliest+3*15*60000>Math.min(joint[0].deadline,evaluation[0].deadline)||r.earliest>=joint[0].earliest||r.earliest>=evaluation[0].earliest)return fail('EARLY_BUDGET');
+ if(!Array.isArray(r.receipts)||r.receipts.length!==2||!same(r.receipts.map(x=>x.code).sort(),['F00001','F00002']))return fail('EXACT_RECEIPTS');
+ const entries=[],releases=[];
+ const jobSha=h(['C15_EXACT_SAME_PLAN_INBOX_REFRESH_734',active.planRef,active.policyRef,a.ref.sha,r.targetDate,r.earliest,r.deadline,r.receipts]);
+ for(const x of r.receipts){
+  if(x.date!==r.targetDate||x.provider!=='KOFIA_OFFICIAL_DISPLAY'||!hex(x.rawSha)||!hex(x.evidenceSha)||
+     !Number.isSafeInteger(x.observedAt)||x.observedAt>now||new Date(x.observedAt+32400000).toISOString().slice(0,10)<r.targetDate||
+     io.verifyMailbox(x,s)!==true)return fail('VERIFIED_MAILBOX');
+  const jobs=active.plan.jobs.filter(j=>j.kind==='NAV'&&j.handler===nav[0].lane&&j.code===x.code&&j.from===r.targetDate&&j.to===r.targetDate);
+  if(jobs.length!==1||jobs[0].runDayStatus!=='OPEN'||jobs[0].runDate>today||!hex(jobs[0].navCalendarEvidenceSha)||
+     !hex(x.providerCalendarEvidenceSha)||io.verifyProviderDay(jobs[0],x,today,s)!==true)return fail('PROVIDER_CALENDAR');
+  entries.push({code:x.code,targetDate:r.targetDate,source:'KOFIA_OFFICIAL_DISPLAY',routes:['runPendingTradeSnapshotRebuild'],navCalendarEvidenceSha:jobs[0].navCalendarEvidenceSha,providerCalendarEvidenceSha:x.providerCalendarEvidenceSha,providerOpenDates:[today]});
+  releases.push({kind:'c15-release-734',ownerReviewed:true,official:true,date:r.targetDate,jobSha,planSha:active.planRef.sha,provider:x.provider,code:x.code,observedAt:x.observedAt,rawSha:x.rawSha,evidenceSha:x.evidenceSha});
+ }
+ const supplement={kind:'rolling-nav-inbox-observation-734',scope:'EXACT_NAV_INBOX_OBSERVATION_ONLY_734',ownerApproved:true,approvalReceipt:r.approvalReceipt,consumerSha:s.consumerSha,planRef:active.planRef,policyRef:active.policyRef,activationRef:active.activationRef,approvedAt:r.approvedAt,notBefore:r.approvedAt,expiresAt:r.deadline,entries};
+ // Existing fallback NAV is retained, joint/evaluation use only the same
+ // target/lane/operation as before, within original deadlines. No provider
+ // request or earlier Writer is permitted for any other date or lane.
+ const rewrite=x=>{const earliest=x===joint[0]?r.earliest+15*60000:x===evaluation[0]?r.earliest+30*60000:null;
+  if(earliest===null)return x;
+  return {...x,earliest:Math.min(x.earliest,earliest),slotSha:h([x.slotSha,'SAME_PLAN_EARLY',earliest,r.approvalReceipt])};
+ };
+ const windows=a.windows.map(rewrite);
+ const body={date:r.targetDate,runDay:today,lane:nav[0].lane,route:'EARLY_NAV',operation:'EARLY_NAV',fullRole:false,authorized:true,state:'WAITING',earliest:r.earliest,deadline:r.deadline,expiresAt:r.deadline,costMs:r.costMs,planSha:active.planRef.sha,provider:'KOFIA_OFFICIAL_DISPLAY',jobSha,slotSha:h(['EARLY_NAV',jobSha,r.earliest,r.deadline])};
+ return {outcome:'RECIPE_ONLY',scope:r.scope,baseApprovalSha:a.ref.sha,baseWorkSha:s.workRef.sha,consumerSha:s.consumerSha,unchangedInventorySha:h(s.inventory),head:s.head,source:s.source,expiresAt:r.expiresAt,supplement,releases,early:body,windows,revision:a.revision+1,financialWrites:0,triggerChanged:false,activationAuthorized:false};
+}
+
+// Bind only records actually issued by the separately reviewed metadata
+// issuer. A recipe cannot itself mint a release or a work approval.
+function _bindC15ExactInboxRefresh734_(s,r,recipe,refs,io){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),h=x=>io.hash(c(x));
+ const fail=reason=>({outcome:'HELD',reason,activationAuthorized:false,financialWrites:0,triggerChanged:false});
+ if(!refs||!io||typeof io.readRecord!=='function'||typeof io.verifyRoute!=='function'||typeof io.verifyWork!=='function')return fail('BIND_PORT');
+ const fresh=_prepareC15ExactInboxRefresh734_(s,r,io);
+ if(fresh.outcome!=='RECIPE_ONLY'||!same(fresh,recipe))return fail('RECIPE_DRIFT');
+ try{
+  if(!same(io.readRecord(refs.supplement,'rolling-nav-inbox-observation-734'),recipe.supplement))return fail('SUPPLEMENT_READBACK');
+  if(!Array.isArray(refs.releases)||refs.releases.length!==2||new Set(refs.releases.map(x=>x?.sha)).size!==2)return fail('RELEASE_REFS');
+  const navBatch=recipe.releases.map((expected,i)=>{
+   const ref=refs.releases[i];
+   if(!/^[a-f0-9]{64}$/.test(ref?.sha||'')||!same(io.readRecord(ref,'c15-release-734'),expected))throw Error('RELEASE_READBACK');
+   return {code:expected.code,releaseRef:ref};
+  });
+  const early={...recipe.early,navBatch,releaseSha:h(navBatch)};
+  const windows=[...recipe.windows,early],a=s.approval,{ref:oldApprovalRef,...old}=a;
+  const work={...s.work,revision:recipe.revision,tasks:windows.map(v=>({...v,windowSha:h(v)}))};
+  if(!Number.isSafeInteger(work.auditAt)||work.auditAt<=io.now()||work.auditAt>recipe.expiresAt)return fail('AUDIT');
+  // The existing route verifier sees the actual protected supplement
+  // reference overlay, exact active plan and existing runtime consumer.
+  const approval={...old,approvalReceipt:r.approvalReceipt,approvedAt:r.approvedAt,notBefore:r.approvedAt,revision:recipe.revision,windows};
+  if(!work.tasks.every(j=>io.verifyRoute(j,approval,refs.supplement,Math.max(io.now(),j.earliest))===true&&
+     io.verifyRoute(j,approval,refs.supplement,j.deadline-1)===true))return fail('ROUTE_READBACK');
+  if(io.verifyWork(approval,work,s)!==true)return fail('WORK_READBACK');
+  return {outcome:'BOUND_WORK_RECIPE_ONLY',originalApprovalRef:oldApprovalRef,originalWorkRef:s.workRef,work,approval,supplementRef:refs.supplement,
+   planRef:s.active.planRef,activationRef:s.active.activationRef,consumerSha:s.consumerSha,expiresAt:recipe.expiresAt,
+   // Work must be issued and read back before approval.workRef is replaced.
+   requires:['WORK_IMMUTABLE_READBACK','APPROVAL_IMMUTABLE_READBACK','SCHEDULE_READINESS_CONTROL_BINDING','WRITER_IDLE_EXACT_PREFLIGHT','DURABLE_INTENT_AND_CONTROL_LAST','NATURAL_C15_RUN_READBACK'],
+   activationAuthorized:false,financialWrites:0,triggerChanged:false};
+ }catch(_){return fail('BIND_READBACK');}
+}
+
+// Exact metadata-only transaction candidate. Internal ports must implement
+// the actual owner/input locks, independent current/overlay verification and
+// durable intent/readback. Never pass client-supplied ports. No financial or
+// trigger mutation is part of the permitted pin set.
+function _commitC15ExactInboxRefresh734_(cfg,grant,io){
+ const c=_confirmedInputCanonical_,same=(x,y)=>c(x)===c(y),h=x=>io.hash(c(x)),root='confirmed_install_'+cfg?.epoch+'_';
+ const fail=reason=>({outcome:'HELD',reason,financialWrites:0,triggerChanged:false});
+ const keys=['control_ref','c15_owner_approval_ref','c15_work_ref','rolling_nav_inbox_observation_ref','c15_expiry_hold_ref','c15_expiry_hold_approval_sha','c15_expiry_hold_at'].map(x=>root+x).sort();
+ if(!cfg?.epoch||!grant||!io||!['now','hash','withOwnerLock','withInputLock','snapshot','guard','verifyCurrent','verifyTarget','verifyOriginalForRollback','saveIntent','readIntent','setPin'].every(k=>typeof io[k]==='function')||
+    grant.scope!=='C15_EXACT_SAME_PLAN_INBOX_COMMIT_734'||grant.ownerApproved!==true||
+    !/^issue734-comment-[1-9]\d*$/.test(grant.approvalReceipt||'')||
+    !Number.isSafeInteger(grant.approvedAt)||grant.approvedAt>io.now()||!Number.isSafeInteger(grant.expiresAt)||grant.expiresAt<=io.now()||
+    grant.operationSha!==io.hash(String(_commitC15ExactInboxRefresh734_))||
+    !same(Object.keys(grant.before||{}).sort(),keys)||!same(Object.keys(grant.after||{}).sort(),keys)||
+    !grant.before[root+'control_ref']||!grant.after[root+'control_ref']||
+    same(grant.before[root+'control_ref'],grant.after[root+'control_ref'])||
+    grant.after[root+'c15_expiry_hold_at']!==grant.before[root+'c15_expiry_hold_at']||
+    grant.after[root+'c15_expiry_hold_approval_sha']!==grant.after[root+'c15_owner_approval_ref']?.sha)return fail('GRANT');
+ const key=root+'control_ref',immutable=s=>same(s.head,grant.head)&&same(s.source,grant.source)&&s.pending===false&&
+    s.noInFlightWriter===true&&s.noUnresolvedClaim===true&&same(s.inventory,grant.inventory)&&same(s.planRef,grant.planRef)&&
+    same(s.policyRef,grant.policyRef)&&same(s.activationRef,grant.activationRef)&&s.consumerSha===grant.consumerSha;
+ const before=grant.before,after=grant.after,others=keys.filter(k=>k!==key),intent={scope:grant.scope,grantSha:h(grant),beforeSha:h(before),afterSha:h(after),headSha:h(grant.head),sourceSha:h(grant.source)};
+ const write=(k,v)=>{io.setPin(k,v);if(!same(io.guard().pins[k],v))throw Error('PIN_READBACK')};
+ return io.withOwnerLock(()=>io.withInputLock(()=>{
+  let closed=false,opened=false;
+  try{
+   const s=io.snapshot();
+   if(!immutable(s)||!same(s.pins,before)||io.now()>=grant.expiresAt||
+      io.verifyCurrent(s,grant)!==true||io.verifyTarget(s,grant)!==true)return fail('PREFLIGHT');
+   io.saveIntent(intent);if(!same(io.readIntent(),intent))return fail('INTENT_READBACK');
+   const pre=io.guard();if(!immutable(pre)||!same(pre.pins,before))return fail('DRIFT');
+   closed=true;write(key,null);
+   for(const k of others){
+    const live=io.guard();if(!immutable(live)||live.pins[key]!==null||io.now()>=grant.expiresAt||
+     !others.every(n=>same(live.pins[n],before[n])||same(live.pins[n],after[n])))throw Error('FENCE_DRIFT');
+    write(k,after[k]);
+   }
+   const final=io.guard();
+   if(!immutable(final)||final.pins[key]!==null||!others.every(k=>same(final.pins[k],after[k]))||
+      !same(io.readIntent(),intent)||io.now()>=grant.expiresAt||io.verifyTarget(final,grant)!==true)throw Error('TARGET_READBACK');
+   write(key,after[key]);opened=true;
+   const committed=io.snapshot();if(!immutable(committed)||!same(committed.pins,after)||io.verifyTarget(committed,grant)!==true)throw Error('COMMIT_READBACK');
+   return {outcome:'SAME_PLAN_METADATA_VERIFIED',financialWrites:0,triggerChanged:false,publicationAuthorized:false,next:'NATURAL_C15_DISPATCH_ONLY'};
+  }catch(_){
+   const s=io.snapshot();
+   // Never re-open a mismatched or expired previous approval. A lost
+   // acknowledgement after the final pointer is classified separately.
+   if(immutable(s)&&same(s.pins,after)&&io.verifyTarget(s,grant)===true)return {outcome:'SAME_PLAN_METADATA_READBACK',financialWrites:0,triggerChanged:false,publicationAuthorized:false,next:'NATURAL_C15_DISPATCH_ONLY'};
+   if(!closed)return fail('BEFORE_FENCE');
+   if(same(s.pins,after)&&immutable(s)&&s.pins[key]!==null){try{write(key,null)}catch(_){}return fail('RECOVERY_REVIEW_REQUIRED')}
+   if(opened||s.pins[key]!==null||!immutable(s)||!others.every(k=>same(s.pins[k],before[k])||same(s.pins[k],after[k]))||
+      io.now()>=grant.expiresAt||io.verifyOriginalForRollback(s,grant)!==true)return fail('RECOVERY_REVIEW_REQUIRED');
+   try{
+    for(const k of others)write(k,before[k]);
+    const old=io.guard();if(!immutable(old)||old.pins[key]!==null||!others.every(k=>same(old.pins[k],before[k]))||
+      io.verifyOriginalForRollback(old,grant)!==true)throw Error('ROLLBACK_READBACK');
+    write(key,before[key]);
+    const restored=io.snapshot();if(!same(restored.pins,before)||io.verifyCurrent(restored,grant)!==true)throw Error('ROLLBACK_FINAL');
+    return fail('OLD_GRAPH_RESTORED');
+   }catch(_){return fail('RECOVERY_REVIEW_REQUIRED')}
+  }
+ }));
+}

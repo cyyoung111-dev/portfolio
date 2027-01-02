@@ -1,0 +1,590 @@
+// Staged adapter only. No public callback, trigger creation or Writer.
+// Scheduling hints can suppress a wake, never grant a lane or financial access.
+// Physical clocks are not financial readiness routes. This maps only the
+// exact C15 two-clock registry to the original six operating roles; it does
+// not grant authority or create, fabricate or alias a trigger event.
+function _confirmedC15LogicalRegularRoutes734_(cfg){
+ const r=cfg.triggers||{},names=Object.keys(r).sort(),expected=['runConfirmedC15Dispatcher734','runConfirmedPortableBackup2230'];
+ if(_confirmedInputCanonical_(names)!==_confirmedInputCanonical_(expected)||
+    names.some(k=>typeof r[k]?.uid!=='string'||!r[k].uid||r[k].eventType!=='CLOCK'||r[k].source)||
+    r[names[0]].uid===r[names[1]].uid)throw Error('C15_REGULAR_ROUTE_REGISTRY');
+ return CONFIRMED_REGULAR_SCHEDULES_.map(t=>t.handler).filter(h=>h!=='runPortfolioCloseWatchdog2030');
+}
+function _confirmedC15ReadinessFields734_(cfg,ready,control){
+ _confirmedC15LogicalRegularRoutes734_(cfg);
+ const hex=x=>/^[a-f0-9]{64}$/.test(x||''),lanes=CONFIRMED_REGULAR_SCHEDULES_.map(t=>t.handler);
+ if(!hex(ready?.targetSha)||!hex(ready?.c15ApprovalSha)||
+    ready.targetSha!==control.c15TargetSha||ready.c15ApprovalSha!==control.c15ApprovalSha||
+    _confirmedInputCanonical_(ready.logicalLanes)!==_confirmedInputCanonical_(lanes))
+  throw Error('C15_READINESS_BINDING');
+ return {targetSha:ready.targetSha,c15ApprovalSha:ready.c15ApprovalSha,logicalLanes:lanes};
+}
+
+function _confirmedC15Plan734_(cfg,original,renewal,dispatcher,hash){
+ const fail=()=>{throw Error('C15_BASELINE');},c=_confirmedInputCanonical_;
+ const control='ownerRefreshSingleWriterClock734',backup='runConfirmedPortableBackup2230';
+ const plan=CONFIRMED_REGULAR_SCHEDULES_.concat({handler:backup,hour:22,minute:30});
+ const sorted=a=>a.slice().sort((x,y)=>x.handler.localeCompare(y.handler));
+ if(!cfg.identity||!Array.isArray(original)||original.length!==9||new Set(original.map(t=>t.uid)).size!==9||
+    original.some(t=>typeof t.uid!=='string'||!t.uid||t.eventType!=='CLOCK'||t.source)||
+    !renewal||!['projectId','cloudAppId','epoch'].every(k=>cfg[k]&&renewal[k]===cfg[k])||
+    !original.some(t=>t.handler===control&&t.uid===renewal.uid)||
+    dispatcher?.handler!=='runConfirmedC15Dispatcher734'||dispatcher.eventType!=='CLOCK'||dispatcher.source||
+    typeof dispatcher.uid!=='string'||!dispatcher.uid||original.some(t=>t.uid===dispatcher.uid))fail();
+ _ownerCheckScheduleInventory1680_(cfg,original.filter(t=>t.handler!==control),plan);
+ const retained=original.filter(t=>[control,backup].includes(t.handler)),target=sorted(retained.concat(dispatcher));
+ const baselineSha=hash(c([cfg,sorted(original),renewal,plan]));
+ // Logical duties retain original names for policy comparison only. Never
+ // issue synthetic events or forward the new UID as an old trigger.
+ const lanes=CONFIRMED_REGULAR_SCHEDULES_.map(x=>x.handler);
+ const contract={baselineSha,target,everyMinutes:15,lanes,backup:plan.at(-1),controlMinutes:5,
+  dependencies:['RENEWAL','READINESS','CONSUMER','SOURCE_WINDOWS','EXCLUSION','BACKUP_RESTORE','MIDNIGHT']};
+ function inventory(actual){
+  if(!Array.isArray(actual)||new Set(actual.map(t=>t.uid)).size!==actual.length)return 'HOLD';
+  const same=list=>c(sorted(actual))===c(sorted(list));
+  if(same(original))return 'ORIGINAL';
+  if(same(original.concat(dispatcher)))return 'SHADOW_ONLY';
+  if(same(target))return 'TARGET_UNAUTHORIZED';
+  return 'HOLD';
+ }
+ // Read-only recovery plan. Missing legacy handlers require new UIDs and
+ // new approval. Never guess which trigger survived a lost acknowledgement.
+ function rollback(actual){
+  const blocked={state:'HOLD',writesOpen:false};
+  if(!Array.isArray(actual)||new Set(actual.map(t=>t.uid)).size!==actual.length||
+     new Set(actual.map(t=>t.handler)).size!==actual.length||
+     actual.some(t=>!t.uid||typeof t.uid!=='string'||t.source||t.eventType!=='CLOCK'||
+      !original.concat(dispatcher).some(o=>o.handler===t.handler)||
+      original.concat(dispatcher).some(o=>o.uid===t.uid&&o.handler!==t.handler))||
+     !retained.every(t=>actual.some(r=>r.handler===t.handler&&r.uid===t.uid)))return blocked;
+  const active=actual.find(t=>t.handler===dispatcher.handler);
+  if(active&&active.uid!==dispatcher.uid)return blocked;
+  const missing=plan.filter(t=>!actual.some(r=>r.handler===t.handler));
+  const readbackSha=hash(c([baselineSha,sorted(actual)]));
+  return {...blocked,readbackSha,missing,removeDispatcherAfterFence:!!active,
+   state:missing.length?'RESTORE_MISSING':active?'RETIRE_DISPATCHER':'FRESH_BINDING_REQUIRED'};
+ }
+ return {...contract,inventory,rollback,targetSha:hash(c(contract)),restore:plan.slice(0,-1),reuseDeletedUid:false};
+}
+
+// Reviewed work comes from the authoritative plan, receipts and pending
+// journals, including next business day and future backoff. A missing row
+// is not proof of completion. Only one earliest live task per date is kept.
+// Pure first-cutover proposal, NOT an owner approval, not a scheduler.
+// The actual installer must independently read the immutable live inputs,
+// observe the inert new UID, and get a separately reviewed exact grant.
+// Never fabricate legacy UIDs or reuse an expired source authorization.
+function _prepareConfirmedC15TransitionPack734_(cfg,original,renewal,dispatcher,live,windows,hash){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),h=x=>hash(c(x)),
+  hex=x=>/^[a-f0-9]{64}$/.test(x||''),fail=why=>{throw Error('C15_CUTOVER_'+why);};
+ const plan=_confirmedC15Plan734_(cfg,original,renewal,dispatcher,hash);
+ const now=live?.now,expires=live?.active?.expiresAt,ref=r=>r&&hex(r.sha)&&typeof r.id==='string'&&typeof r.name==='string';
+ if(!Number.isSafeInteger(now)||!Number.isSafeInteger(expires)||expires<=now||
+    live?.ownerVerified!==true||live?.singleWriter!==true||live?.pending!==false||
+    live?.controlMode!=='CONFIRMED'||live?.oldRegistryReadback!==true||live?.oldControlReadback!==true||
+    live?.oldScheduleReadback!==true||live?.newUidInert!==true||
+    plan.inventory(live?.actualInventory)!=='SHADOW_ONLY'||!ref(live.controlRef)||!ref(live.scheduleRef)||
+    !ref(live.readinessRef)||!live.head||!live.source||!hex(live.active.consumerSha)||
+    !ref(live.active.planRef)||!ref(live.active.policyRef)||!ref(live.active.activationRef)||
+    live.active.eligible!==true)fail('BASELINE');
+ // Adding a tenth physical trigger while the old control is open breaks
+ // its exact 7/8-regular inventory renewal. The inert callback alone does
+ // not prevent that. The recorded original control must be verified from
+ // the pre-fence baseline, while the *current* control pointer is closed.
+ // No trigger creation/deletion is performed by this proposal.
+ const fence=live.cutoverFence;
+ if(!fence||fence.state!=='CONTROL_POINTER_CLOSED'||fence.writesOpen!==false||
+    fence.currentControlRef!==null||fence.noInFlightWriter!==true||fence.pending!==false||
+    fence.archiveReadback!==true||!same(fence.archivedControlRef,live.controlRef)||
+    !same(fence.head,live.head)||!same(fence.source,live.source)||
+    !Number.isSafeInteger(fence.observedAt)||fence.observedAt>now||
+    now-fence.observedAt>300000)fail('FENCE');
+ const restore=live.restore;
+ const retained=live.retainedRestoreApproved===true&&typeof _confirmedC15RetainedRestoreMode734_==='function'&&
+  _confirmedC15RetainedRestoreMode734_(restore)&&restore.baselineSha===plan.baselineSha&&
+  live.restoreContinuity?.verified===true&&same(live.restoreContinuity.currentHead,live.head)&&
+  same(live.restoreContinuity.currentSource,live.source);
+ if(!restore||restore.backupReadback!==true||restore.restoreReadOnly!==true||!restore.seed||!restore.head||!restore.source||
+    !hex(restore.snapshotDigest)||!hex(restore.journalSha)||
+    (!retained&&(restore.rawVerified!==true||!same(restore.head,live.head)||!same(restore.source,live.source))))fail('RESTORE');
+ // Every planned occurrence is explicit, binds the same active plan,
+ // and stays within the verified authorization. Unreviewed year-end
+ // successor windows must not be fabricated at cutover.
+ const cOnly=live.operationMode==='C_ONLY';
+ if(!Array.isArray(windows)||!windows.length||windows.length>490||
+    live.reviewedWindowSetSha!==h(windows)||
+    (cOnly?windows.some(w=>w.route==='REGULAR'||w.fullRole!==false):
+     !plan.lanes.every(l=>windows.some(w=>w.lane===l&&w.route==='REGULAR'))))fail('WINDOWS');
+ const tasks=windows.map(w=>{
+  if(w?.planSha!==live.active.planRef.sha||w.authorized!==true||w.expiresAt>expires||
+     w.deadline<=now||w.runDay>='2027-01-01'&&(!['C_EVALUATE_DATE','C_HISTORY_DATE'].includes(w.route)||
+      !ref(live.storedSuccessorRef)||live.storedSuccessorVerified!==true||
+      !Array.isArray(live.storedSuccessorWindowShas)||!live.storedSuccessorWindowShas.includes(h(w)))||!['REGULAR','EARLY_CLOSE','EARLY_NAV','EARLY_KMB','C_JOINT_DATE','C_EVALUATE_DATE','C_MARKET_DATE','C_FX_DATE','C_NH_SESSION','C_DISPLAY','C_DIVIDEND','C_HISTORY_DATE'].includes(w.route)||
+     (w.route.startsWith('C_')&&(w.operation!==w.route||w.fullRole!==false||!hex(w.obligationSha)))||
+     (['C_JOINT_DATE','C_EVALUATE_DATE'].includes(w.route)&&(w.operation!==w.route||w.fullRole!==false||!hex(w.obligationSha)||w.lane!=='runPendingTradeSnapshotRebuild'))||
+     (w.route==='REGULAR'&&w.fullRole!==true)||!hex(w.jobSha))fail('WINDOW');
+  return {...w,windowSha:h(w)};
+ });
+ // The existing index validates all time bounds, dates, duplicate jobs
+ // and cost budgets. The pack does not itself grant permission to execute.
+ _confirmedC15Index734_(plan,{complete:true,uncertain:false,policySha:live.active.policyRef.sha,
+  sourceSha:h(live.source),shardsSha:h(tasks),revision:1,auditAt:expires,tasks},now,hash);
+ const selected=Object.fromEntries(plan.target.filter(t=>t.uid!==renewal.uid).map(t=>[t.handler,{uid:t.uid,eventType:'CLOCK',source:''}]));
+ const targetCfg={...cfg,triggers:selected};
+ const physicalPlan=[{handler:dispatcher.handler,everyMinutes:15},plan.backup];
+ const backupBody={kind:'c15-cutover-baseline-734',cfg,original,renewal,oldControlRef:live.controlRef,
+  oldScheduleRef:live.scheduleRef,oldReadinessRef:live.readinessRef,oldSource:live.source,oldHead:live.head,
+  activePlanRef:live.active.planRef,activePolicyRef:live.active.policyRef,activeActivationRef:live.active.activationRef,
+  backupReadback:false,targetSha:plan.targetSha,fenceSha:h(fence)};
+ return {outcome:'C15_TRANSITION_PROPOSAL_ONLY',publicationAuthorized:false,triggerMutationAuthorized:false,
+  baselineSha:plan.baselineSha,targetSha:plan.targetSha,registry:{cfg,original,renewal,dispatcher},
+  targetCfg,physicalPlan,logicalLanes:plan.lanes,retain:plan.target.filter(t=>t.uid!==dispatcher.uid),
+  retire:original.filter(t=>!plan.target.some(r=>r.uid===t.uid)),rollback:{...backupBody,proposalSha:h(backupBody)},
+  work:{source:retained?restore.source:live.source,targetSha:plan.targetSha,policySha:live.active.policyRef.sha,
+   revision:1,auditAt:expires,expiresAt:expires,tasks,ownerReviewed:false,rebuildApproved:false,generationFloor:0},
+  restore:{...restore,targetSha:plan.targetSha,ownerReviewed:false},
+  approval:{scope:'C15_EXACT_SCHEDULE_734',ownerApproved:false,operationMode:cOnly?'C_ONLY':'REGULAR_REHEARSAL',baselineSha:plan.baselineSha,
+   targetSha:plan.targetSha,triggerUid:dispatcher.uid,active:live.active.planRef,policyRef:live.active.policyRef,
+   activation:live.active.activationRef,previousConsumerSha:live.active.consumerSha,expiresAt:expires,
+   lanes:plan.lanes,windows,...(live.storedSuccessorVerified===true?{storedSuccessorRef:live.storedSuccessorRef}:{}),
+   projectionApproved:false,sourceContinuityApproved:false,retainedRestoreApproved:false},
+  // The proposer creates no authorization, proof or missing future windows.
+  // The receiving owner must independently review every duty (including a
+  // verified calendar hold) and authorize exact immutable records.
+  coverageRequired:['MARKET_CLOSE','NAV','FX','JOINT','EVALUATE','DISPLAY','NH_SESSION','DIVIDEND','HISTORY','PLAN_SUCCESSION','PENDING_RECOVERY','INDEPENDENT_BACKUP','OWNER_RENEWAL'],
+  required:['VERIFIED_BASELINE_BACKUP_READBACK','NEW_CONSUMER_REBIND','EXACT_OWNER_GRANT','ATOMIC_WRITER_FENCE',
+   'TARGET_REGISTRY_READBACK','RENEWAL_READINESS_READBACK','PROJECTION_VERIFIED','SUCCESSOR_PROVIDER_POLICY']};
+}
+
+function _confirmedC15Nonfinancial734_(t){
+ return !!t&&['C_NH_SESSION','C_DISPLAY'].includes(t.route)&&t.operation===t.route&&
+  t.fullRole===false&&/^[a-f0-9]{64}$/.test(t.windowSha||'')&&/^[a-f0-9]{64}$/.test(t.obligationSha||'');
+}
+// Separate status is held to the exact immutable approval window, not the
+// current financial source digest. A lost response is never re-run within
+// that window; later independently approved occurrences remain eligible.
+function _confirmedC15MaintenanceStatus734_(raw,route,hash,canon){
+ if(raw===null||raw===undefined)return null;
+ try{const {body,sha}=JSON.parse(raw);
+  if(sha!==hash(canon(body))||body?.version!==1||body.route!==route||
+    !['CLAIMED','VERIFIED','DEFERRED'].includes(body.status)||
+    !['windowSha','obligationSha','job','runId','pointerSha'].every(k=>/^[a-f0-9]{64}$/.test(body[k]||''))||
+    !Number.isSafeInteger(body.at)||!Number.isSafeInteger(body.deadline)||body.at>=body.deadline)
+   return {invalid:true};
+  return body;
+ }catch(_){return {invalid:true};}
+}
+function _confirmedC15Index734_(plan,proof,now,hash){
+ const c=_confirmedInputCanonical_,fail=()=>{throw Error('C15_WORK_UNVERIFIED');};
+ const day=d=>typeof d==='string'&&/^\d{4}-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),int=Number.isSafeInteger;
+ if(!int(now)||!proof||proof.complete!==true||!hex(proof.policySha)||!hex(proof.sourceSha)||!hex(proof.shardsSha)||
+    !int(proof.auditAt)||proof.auditAt<=now||!Array.isArray(proof.tasks)||proof.tasks.length>490||
+    !int(proof.revision)||proof.revision<1||proof.uncertain!==false)fail();
+ const dates=new Map(),dateTasks=new Map(),dueSources=new Map(),maintenance=[],maintenanceHeld=[],maintenanceMissed=[],seen=new Set(),targets=new Set();
+ const source=t=>t?.fullRole===false&&hex(t.windowSha)&&hex(t.obligationSha)&&
+   (t.route==='C_FX_DATE'||t.route==='C_MARKET_DATE'&&['NAV','CLOSE'].includes(t.sourceKind));
+ const joint=t=>t?.route==='C_JOINT_DATE'&&t.fullRole===false&&hex(t.windowSha)&&hex(t.obligationSha);
+ const due=r=>r[0]<=now&&r[1]>now;
+ for(const t of proof.tasks){
+  const n=plan.lanes.indexOf(t.lane);
+  if(n<0||!day(t.date)||!day(t.runDay)||t.date>t.runDay||!hex(t.planSha)||!hex(t.jobSha)||
+     ![t.earliest,t.deadline,t.expiresAt,t.costMs].every(int)||t.costMs<1||
+     t.earliest>=t.deadline||t.deadline>t.expiresAt||t.authorized!==true||
+     !['DUE','WAITING','STALE','MISSING','READBACK_VERIFIED'].includes(t.state))fail();
+  const k=hash(c([t.date,t.lane,t.planSha,t.jobSha,proof.sourceSha]));
+  targets.add(t.date);if(seen.has(k)||targets.size>70)fail();seen.add(k);
+  if(t.state==='READBACK_VERIFIED'){
+   if(!hex(t.receiptSha)||t.receiptDate!==t.date||t.receiptSourceSha!==proof.sourceSha)fail();
+   continue;
+  }
+  const base=Date.parse(t.runDay+'T00:00:00+09:00');
+  // Earliest historical recovery may span midnight. Seal work may begin
+  // at midnight; never infer an authorized date from the dispatch clock.
+  const start={runPendingTradeSnapshotRebuild:0,runDailyPortfolioClose1900:1140,
+   runPortfolioMorningKrxBackfill0845:525,runPortfolioCloseWatchdog2030:1230,runPortfolioCloseBackfill2210:1330,
+   runPortfolioHistoricalBackfill2240:1390,runPortfolioHistoricalBackfill0010:0}[t.lane],limit=t.lane==='runPortfolioHistoricalBackfill0010'?30:1440;
+  // The historical clock is a fallback only. Early work requires both
+  // an immutable reviewed window and a live provider check on dispatch.
+  const early=t.earliest<base+start*60000;
+  // Prior-date NAV collection is source-only and may have its own reviewed
+  // early recovery window. A normal same-day or unbound slot still requires
+  // the existing verified-release path. No runtime window is moved.
+  const earlyNavRecovery=early&&t.route==='C_MARKET_DATE'&&t.lane==='runPortfolioMorningKrxBackfill0845'&&
+    t.sourceKind==='NAV'&&t.earlyRecovery734===true&&t.fullRole===false&&t.date<t.runDay&&
+    t.earliest>=base+360*60000&&hex(t.windowSha)&&hex(t.obligationSha)&&Array.isArray(t.navCodes)&&
+    t.navCodes.length>0&&t.navCodes.length<=2&&new Set(t.navCodes).size===t.navCodes.length&&t.navCodes.every(c=>['F00001','F00002'].includes(c));
+  if(early&&!earlyNavRecovery&&(!hex(t.windowSha)||!hex(t.releaseSha)||
+     !({runDailyPortfolioClose1900:'EARLY_CLOSE',runPortfolioMorningKrxBackfill0845:'EARLY_NAV',
+       runPortfolioCloseBackfill2210:'EARLY_KMB'})[t.lane]||
+     t.route!==({runDailyPortfolioClose1900:'EARLY_CLOSE',runPortfolioMorningKrxBackfill0845:'EARLY_NAV',
+       runPortfolioCloseBackfill2210:'EARLY_KMB'})[t.lane]))fail();
+  if(!int(start)||t.earliest<base||t.deadline>base+limit*60000||
+     t.earliest+t.costMs>=t.deadline)fail();
+  // A known returned C deferral is still an outstanding obligation, but
+  // its next eligible attempt does not monopolize other dates/tasks.
+  // Never mutate the reviewed earliest/deadline or authorization.
+  if(t.c15RetryAt!==undefined&&(!t.route?.startsWith('C_')||!int(t.c15RetryAt)||
+     t.c15RetryAt<t.earliest||t.c15RetryAt>t.deadline))fail();
+  const row=[Math.max(t.earliest,t.c15RetryAt??t.earliest),t.deadline,n,t.date,k];
+  if(proof.separateMaintenance===true&&_confirmedC15Nonfinancial734_(t)){
+   // An expired, unverified maintenance duty is reported, not accepted as
+   // complete. It cannot stop an independent exact-date financial obligation.
+   if(t.c15MaintenanceStatus==='VERIFIED')continue;
+   if(t.deadline<=now){maintenanceMissed.push(row);continue;}
+   if(t.c15MaintenanceStatus==='CLAIMED'||t.c15MaintenanceStatus==='DEFERRED'||t.c15MaintenanceStatus==='INVALID'){
+    maintenanceHeld.push(row);continue;
+   }
+   maintenance.push(row);continue;
+  }
+  const old=dates.get(t.date);
+  const earlier=(x,y)=>!y||x[0]<y[0]||x[0]===y[0]&&x[1]<y[1];
+  if(earlier(row,old)){dates.set(t.date,row);dateTasks.set(t.date,t);}
+  if(source(t)&&due(row)&&earlier(row,dueSources.get(t.date)))dueSources.set(t.date,row);
+ }
+ // Only replace the ordinary earliest joint row with an already due exact
+ // prerequisite. Never bypass a missed window or invent a future slot.
+ for(const [date,row] of dates)if(joint(dateTasks.get(date))&&due(row)&&dueSources.has(date))
+  dates.set(date,dueSources.get(date));
+
+ const rows=[...dates.values()].sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[3].localeCompare(b[3]));
+ // Constant-size summary commits the complete frontier, never a truncated queue.
+ return {revision:proof.revision,shardsSha:proof.shardsSha,policySha:proof.policySha,sourceSha:proof.sourceSha,
+  tasksSha:hash(c(proof.tasks)),frontierSha:hash(c(rows)),count:rows.length,next:rows[0]||null,auditAt:proof.auditAt,
+  ...(proof.separateMaintenance===true?{maintenanceNext:maintenance.sort((a,b)=>a[0]-b[0]||a[1]-b[1]||a[3].localeCompare(b[3]))[0]||null,
+   maintenanceCount:maintenance.length,maintenanceHeld:maintenanceHeld.length,maintenanceMissed:maintenanceMissed.length,
+   maintenanceSha:hash(c([maintenance,maintenanceHeld,maintenanceMissed]))}: {})};
+}
+
+// All producers must use the same generation and dirty-before-write protocol.
+// Only the short local CAS holds the lock. A lost lane response is read back
+// from the authoritative journal, never retried from a stale index.
+function _makeConfirmedC15Adapter734_(cfg,plan,io){
+ const c=_confirmedInputCanonical_,hash=v=>io.hash(c(v)),same=(x,y)=>c(x)===c(y);
+ const dispatcher=plan.target.find(t=>t.handler==='runConfirmedC15Dispatcher734');
+ const stop=outcome=>({outcome,publicationAuthorized:false});
+ const key='confirmed_install_'+cfg.epoch+'_c15_due_v1';
+ let reusable=null,dispatchStarted=false,lastTerminal=null;
+ const busy=e=>e?.message==='CONFIRMED_PORT_BUSY';
+ const dueRow=(view,now)=>view.next&&view.next[0]<=now?view.next:
+  (view.maintenanceNext&&view.maintenanceNext[0]<=now?view.maintenanceNext:null);
+ const sameBinding=(a,b)=>!!a&&!!b&&a.controlSha===b.controlSha&&pointers(a)===pointers(b)&&
+  same(a.maintenance??null,b.maintenance??null);
+ const proofFresh=(p,s,now)=>p&&sameBinding(p.s,s)&&p.proof.auditAt>now&&
+  !p.proof.rollover&&!p.proof.maintenanceRecovery&&p.proof.noActiveClaim===true&&p.proof.journalResolved===true&&
+  !p.proof.tasks.some(t=>[t.earliest,t.deadline,t.c15RetryAt].some(at=>Number.isSafeInteger(at)&&at>p.at&&at<=now));
+ const pointers=s=>hash([plan.targetSha,s.head,s.sourceSha,s.active,s.activation,s.approval,s.consumerSha,s.registrySha,s.changeVersion,s.inputPins??null]);
+ const valid=s=>s&&s.head&&s.active&&s.activation&&s.approval&&s.pending===false&&s.renewalVerified===true&&
+  s.registrySha===plan.targetSha&&[s.consumerSha,s.sourceSha].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))&&
+  Number.isSafeInteger(s.changeVersion)&&s.changeVersion>=0&&Number.isSafeInteger(s.expiresAt)&&s.expiresAt>io.now();
+ function decode(raw){
+  if(!raw||io.bytes(raw)>8192)return null;
+  try{
+   const {body,sha}=JSON.parse(raw);
+   return body?.version===1&&Number.isSafeInteger(body.generation)&&body.generation>0&&
+    sha===hash(body)&&['CLEAN','DIRTY'].includes(body.state)?body:null;
+  }catch(_){return null;}
+ }
+ function put(s,b){
+  const text=c({body:b,sha:hash(b)});
+  if(io.bytes(text)>8192)throw Error('C15_LIMIT');
+  try{io.set(key,text);}catch(_){}
+  const check=io.batch(key);
+  if(check.raw!==text||check.controlSha!==s.controlSha||!valid(check)||pointers(check)!==pointers(s))throw Error('C15_CAS_UNCERTAIN');
+  return b;
+ }
+ function cas(snapshot,body,audited=null){
+  return io.tryLock(()=>{
+   const s=io.batch(key);
+   if(!valid(s)||body.expiresAt<=io.now()||s.raw!==snapshot.raw||s.controlSha!==snapshot.controlSha||pointers(s)!==pointers(snapshot))return null;
+   if(audited&&audited.stable()!==true)return null;
+   return put(s,body);
+  });
+ }
+ function admit(event,s){
+  const list=io.listOwnerTriggers();
+  if(plan.inventory(list)!=='TARGET_UNAUTHORIZED')throw Error('C15_INVENTORY');
+  const registry=io.readRegistry(),physical=list.filter(t=>t.handler!=='ownerRefreshSingleWriterClock734');
+  if(!registry||Object.keys(registry).length!==2||physical.some(t=>registry[t.handler]?.uid!==t.uid||
+     registry[t.handler].eventType!=='CLOCK'||registry[t.handler].source))throw Error('C15_REGISTRY');
+  const run=_confirmExistingSnapshotTrigger_({...cfg,triggers:registry},event,dispatcher.handler,
+    {...io,listOwnerTriggers:()=>list});
+  let a;try{a=io.readVerifiedOwnerApproval(run,plan.targetSha);}
+  catch(e){if(busy(e))throw Error('C15_ADMISSION_BUSY');throw e;}
+  if(!a||a.ownerApproved!==true||a.mode!=='CONFIRMED'||a.triggerUid!==dispatcher.uid||
+     a.targetSha!==plan.targetSha||a.baselineSha!==plan.baselineSha||a.consumerSha!==s.consumerSha||
+     !same(a.ref,s.approval)||!same(a.active,s.active)||!same(a.activation,s.activation)||
+     !same(a.lanes,plan.lanes)||!plan.dependencies.every(k=>a.verified?.[k]===true)||
+     ![a.approvedAt,a.notBefore,a.expiresAt].every(Number.isSafeInteger)||a.approvedAt>a.notBefore||
+     a.notBefore>io.now()||a.expiresAt<=io.now()||a.expiresAt>s.expiresAt)throw Error('C15_APPROVAL');
+  return {run,a};
+ }
+ function project(s,proof,a){
+  const view=_confirmedC15Index734_(plan,proof,io.now(),io.hash);
+  if(view.sourceSha!==s.sourceSha||view.policySha!==a.policySha||view.auditAt>a.expiresAt||
+     proof.pointerSha!==pointers(s)||!(proof.restoreVerified===true||
+     a.sourceContinuityApproved===true&&proof.backupBaselineVerified===true&&proof.sourceContinuityVerified===true))throw Error('C15_RECONCILE');
+  return view;
+ }
+ function reconcile(event){
+  let s=io.batch(key);const old=decode(s.raw);
+  if(!valid(s))return stop('AUTHORITY_HELD');
+  const {run,a}=admit(event,s);
+  const proof=io.readVerifiedReconciliation(run,old);
+  // Unresolved joint work cannot admit a second financial job. An exact
+  // independently approved display/session can still use its own sidecar.
+  if(!dispatchStarted&&old?.state==='DIRTY'&&proof?.noActiveClaim===false&&
+     proof.journalResolved===false&&proof.separateMaintenance===true&&
+     proof.revision===old.view.revision&&!proof.rollover&&!proof.maintenanceRecovery&&
+     proof.tasks.some(t=>t.route==='C_JOINT_DATE'&&hash([t.date,t.lane,t.planSha,t.jobSha,old.view.sourceSha])===old.job)){
+   const next=project(s,proof,a).maintenanceNext,now=io.now();
+   if(Number.isSafeInteger(s.renewalUntil)&&s.renewalUntil-now<=31*60000)return stop('RENEWAL_PRIORITY');
+   if(!next||next[0]>now||now>=next[1])return stop('RECONCILE_HELD');
+   const job=proof.tasks.find(t=>_confirmedC15Nonfinancial734_(t)&&t.date===next[3]&&
+    hash([t.date,t.lane,t.planSha,t.jobSha,s.sourceSha])===next[4]);
+   if(!job||job.runDay>='2027-01-01'||now+job.costMs>=Math.min(job.deadline,a.expiresAt,s.expiresAt)||
+      !io.mayStart(job.costMs)||io.verifyRoute(job,a)!==true)return stop('RECONCILE_HELD');
+   const claim={version:1,status:'CLAIMED',route:job.route,windowSha:job.windowSha,obligationSha:job.obligationSha,
+    job:next[4],runId:run.runId,pointerSha:pointers(s),at:now,deadline:job.deadline};
+   if(!io.claimMaintenance(s,job,claim))return stop('MAINTENANCE_CLAIM_HELD');
+   dispatchStarted=true;
+   try{io.dispatchMaintenanceLane(run,job,claim);}catch(_){return stop('MAINTENANCE_UNCERTAIN');}
+   return stop('JOINT_HELD_MAINTENANCE_ONLY');
+  }
+  if(!proof||proof.noActiveClaim!==true||proof.journalResolved!==true||
+     (!old&&(proof.authorizedRebuild!==true||!Number.isSafeInteger(proof.generationFloor)||proof.generationFloor<0))||
+     (old&&proof.revision<old.view.revision))return stop('RECONCILE_HELD');
+  const view=project(s,proof,a);
+  // Never erase an expired unconfirmed job by dropping it from the list.
+  // Require the verified journal adapter to bind a replacement or readback.
+  if(old?.view.next&&old.view.next[1]<=io.now()&&proof.expiredSlotVerified!==true){
+   const [,,lane,date,id]=old.view.next,edge=proof.missed;
+   const replacement=proof.tasks.find(t=>t.date===date&&t.jobSha===edge?.jobSha&&
+    (t.lane===plan.lanes[lane]||t.lane==='runPortfolioHistoricalBackfill0010'));
+   if(edge?.previous!==id||!replacement||edge.verified!==true||
+      (replacement.state!=='READBACK_VERIFIED'&&replacement.deadline<=io.now()))return stop('MISSED_WINDOW_HELD');
+  }
+  if(proof.maintenanceRecovery){
+   if(proof.rollover||typeof io.commitMaintenanceRecovery!=='function')return stop('MAINTENANCE_RECOVERY_HELD');
+   const next=io.commitMaintenanceRecovery(run,old,proof);
+   if(!next||!valid(next))return stop('MAINTENANCE_RECOVERY_HELD');
+   s=next;
+  }
+  if(proof.rollover){
+   if(typeof io.commitRollover!=='function'||!proof.rollover.length)return stop('MISSED_WINDOW_HELD');
+   const next=io.commitRollover(run,old,proof);
+   if(!next||!valid(next))return stop('CAS_HELD');
+   s=next;
+  }
+  const body={version:1,state:'CLEAN',generation:(old?old.generation:proof.generationFloor)+1,
+   pointerSha:pointers(s),view,expiresAt:a.expiresAt};
+  if(!Number.isSafeInteger(body.generation))return stop('GENERATION_HELD');
+  if(proof.audited){
+   if(!old||old.state!=='DIRTY'||proof.rollover||proof.maintenanceRecovery||dispatchStarted)return stop('RECONCILE_HELD');
+   // Release only through the normal verified frontier and fresh dispatch CAS.
+   const saved=proof.audited.lock(()=>cas(s,body,proof.audited));
+   reusable=saved?{s,proof,at:io.now()}:null;
+   return stop(saved?'INDEX_VERIFIED':'CAS_HELD');
+  }
+  const committed=cas(s,body);
+  if(committed&&proof.separateMaintenance===true&&!proof.rollover&&!proof.maintenanceRecovery)
+   reusable={s,proof,at:io.now()};
+  else reusable=null;
+  return stop(committed?'INDEX_VERIFIED':'CAS_HELD');
+ }
+ function wake(event,repair=false,startedAt=io.now()){
+  if(event?.triggerUid!==dispatcher.uid)return stop('UID_HELD');
+  const s=io.batch(key),old=decode(s.raw),now=io.now();
+  if(s?.pending===true&&typeof io.pendingReadback==='function'){
+   // A committed-but-not-cleared head is distinct from an uncertain write.
+   // A pending callback cannot fall through into a new collection.
+   const {run,a}=admit(event,s);
+   return stop(io.pendingReadback(run,a,s));
+  }
+  if(!valid(s))return stop('AUTHORITY_HELD');
+  if(!old||old.state!=='CLEAN'||old.pointerSha!==pointers(s)||old.expiresAt<=now||
+     !Number.isSafeInteger(old.view?.auditAt)||old.view.auditAt<=now)return stop(repair?'REPAIR_ON_ENTRY':'RECONCILE_REQUIRED');
+  const next=dueRow(old.view,now);
+  if(!next)return stop('IDLE');
+  if(next[1]<=now)return stop(repair?'REPAIR_ON_ENTRY':'RECONCILE_REQUIRED');
+  // Only new work competes for execution. A DIRTY or stale frontier must
+  // still reconcile first, and pending readback above remains highest priority.
+  if(Number.isSafeInteger(s.renewalUntil)&&s.renewalUntil-now<=31*60000)
+   return stop('RENEWAL_PRIORITY');
+  const {run,a}=admit(event,s);
+  const proof=proofFresh(reusable,s,now)?reusable.proof:io.readVerifiedWork(run),view=project(s,proof,a);
+  reusable=null;
+  if(a.expiresAt!==old.expiresAt||!same(old.view,view))return stop(repair?'REPAIR_ON_ENTRY':'RECONCILE_REQUIRED');
+  const [earliest,deadline,n,date,id]=next;
+  const job=proof.tasks.find(t=>t.date===date&&t.lane===plan.lanes[n]&&hash([date,t.lane,t.planSha,t.jobSha,s.sourceSha])===id);
+  if(!job||job.runDay>='2027-01-01'&&proof.successorProviderVerified!==true&&
+     !(['C_EVALUATE_DATE','C_HISTORY_DATE'].includes(job.route)&&
+       Array.isArray(proof.storedSuccessorWindows)&&proof.storedSuccessorWindows.includes(job.windowSha)))return stop('PROVIDER_HELD');
+  const enough=()=>{
+   // The reviewed cost is still the whole-work upper bound. The owner may
+   // admit a smaller, independently budgeted first phase only on a pinned
+   // unstarted exact joint route; all irreversible phases retain their own gates.
+   const need=typeof io.phaseBudget==='function'?io.phaseBudget(job,a):job.costMs;
+   return Number.isSafeInteger(need)&&need>0&&need<=job.costMs&&io.now()>=earliest&&
+    io.now()+need<Math.min(deadline,a.expiresAt,s.expiresAt,s.renewalUntil??Infinity)&&
+    io.now()+need<startedAt+330000&&io.mayStart(need);
+  };
+  if(!enough())return stop('DEADLINE_OR_BACKUP_HELD');
+  if((job.route||job.windowSha)&&(typeof io.verifyRoute!=='function'||!io.verifyRoute(job,a)))return stop('ROUTE_HELD');
+  if(!Number.isSafeInteger(old.generation+1))return stop('GENERATION_HELD');
+  if(proof.separateMaintenance===true&&_confirmedC15Nonfinancial734_(job)){
+   if(typeof io.claimMaintenance!=='function'||typeof io.dispatchMaintenanceLane!=='function')return stop('MAINTENANCE_PORT_HELD');
+   const claim={version:1,status:'CLAIMED',route:job.route,windowSha:job.windowSha,obligationSha:job.obligationSha,
+    job:id,runId:run.runId,pointerSha:pointers(s),at:io.now(),deadline:job.deadline};
+   if(!io.claimMaintenance(s,job,claim))return stop('MAINTENANCE_CLAIM_HELD');
+   dispatchStarted=true;
+   try{io.dispatchMaintenanceLane(run,job,claim);}catch(_){return stop('MAINTENANCE_UNCERTAIN');}
+   // The financial index is still CLEAN. Reprojection reads the sidecar;
+   // no financial claim, no terminal financial ACK, no repeat on unknown.
+   return reconcile(event);
+  }
+  const claim={...old,state:'DIRTY',generation:old.generation+1,job:id,runId:run.runId,claimedAt:io.now(),dispatchPhase:'PREPARED'};
+  if(!cas(s,claim))return stop('CAS_HELD');
+  const latest=io.batch(key);
+  if(!valid(latest)||latest.controlSha!==s.controlSha||!same(decode(latest.raw),claim)||pointers(latest)!==pointers(s)||!enough())return stop('CLAIM_HELD');
+  try{if(io.verifyCurrentFence(run,job,a,claim)!==true||!enough())return stop('CLAIM_HELD');}
+  catch(e){
+   if(!busy(e)&&e?.message!=='C15_OWNER_DRIFT')throw e;
+   // No route was called. Only an exact unchanged pre-dispatch claim may
+   // be reverted, with a NEW generation and independent CAS readback.
+   const back={...old,generation:claim.generation+1};
+   if(!Number.isSafeInteger(back.generation))return stop('CLAIM_HELD');
+   return stop(cas(latest,back)?'ADMISSION_BUSY_DEFERRED':'CLAIM_HELD');
+  }
+  // Only the approved logical router can invoke existing guarded handlers.
+  // No synthetic event, direct Writer, guessed receipt or backup execution.
+  // The router invokes enter only after its final nonwriting checks.
+  // PREPARED may be revoked by reconciliation; the losing caller cannot
+  // enter. ENTERED is never retried from time or a missing response alone.
+  let entered=null;
+  const enter=()=>{
+   if(entered||!enough())return null;
+   const next={...claim,generation:claim.generation+1,dispatchPhase:'ENTERED'};
+   if(!Number.isSafeInteger(next.generation)||!cas(latest,next))return null;
+   entered=next;dispatchStarted=true;lastTerminal=null;return entered;
+  };
+  try{
+   io.dispatchApprovedLane(run,job,claim,enter);
+   if(!entered)return stop('CLAIM_HELD');
+   if(io.completedForChain?.(job,entered)===true)lastTerminal={date:job.date,route:job.route,job:id};
+  }catch(_){return stop(entered?'RECONCILE_REQUIRED':'CLAIM_HELD');}
+  return reconcile(event);
+ }
+ // Non-dispatch producers acquire this marker BEFORE any shard mutation.
+ // A crashed change is reconciled by journal, never cleared on a timer alone.
+ function beginChange(expectedGeneration,intentSha){
+  const s=io.batch(key),old=decode(s.raw);
+  if(!valid(s)||old?.state!=='CLEAN'||old.generation!==expectedGeneration||
+     old.pointerSha!==pointers(s)||!Number.isSafeInteger(expectedGeneration+1)||
+     typeof intentSha!=='string'||!/^[a-f0-9]{64}$/.test(intentSha))return null;
+  return cas(s,{...old,state:'DIRTY',generation:expectedGeneration+1,job:intentSha,claimedAt:io.now()});
+ }
+ function scheduled(event){
+  // Only reconcile an earlier interruption. A dispatch that just lost its
+  // response cannot cause another attempt inside this callback.
+  const startedAt=io.now();
+  reusable=null;dispatchStarted=false;lastTerminal=null;
+  const cycle=()=>{let r=wake(event,true,startedAt);
+   if(r.outcome==='REPAIR_ON_ENTRY'){r=reconcile(event);if(r.outcome==='INDEX_VERIFIED')r=wake(event,false,startedAt);}
+   return r;
+  };
+  // Only these verified read-phase conflicts may retry. In particular,
+  // the final work read can drift when the existing renewal CAS commits.
+  // Re-admit from fresh authority, never reuse the stale work proof.
+  // A dispatch (even with no response) or unknown write is never retried.
+  const readConflict=e=>['C15_ADMISSION_BUSY','C15_WORK_DRIFT','C15_OWNER_DRIFT'].includes(e?.message);
+  const deferred=e=>e.message==='C15_ADMISSION_BUSY'?'ADMISSION_BUSY_DEFERRED':'READ_STATE_DRIFT_DEFERRED';
+  let result;
+  try{result=cycle();}
+  catch(e){
+   if(!readConflict(e))throw e;
+   if(dispatchStarted||io.now()-startedAt>=90000||!io.mayStart(35000))
+    result=stop(dispatchStarted?'RECONCILE_REQUIRED':deferred(e));
+   else{reusable=null;try{result=cycle();}catch(e2){
+    if(!readConflict(e2))throw e2;
+    result=stop(dispatchStarted?'RECONCILE_REQUIRED':deferred(e2));
+   }}
+  }
+  // Real terminal receipt, exact SAME date and next logical stage only.
+  // One callback has one shared deadline, at most 3 distinct financially
+  // verified stages; a deferral, unknown result, duplicate or unrelated date
+  // stops. All later stages repeat live admission and CAS as usual.
+  const stages=new Set();
+  for(let step=1;step<3&&result.outcome==='INDEX_VERIFIED'&&lastTerminal&&reusable;step++){
+   const prev=lastTerminal;if(stages.has(prev.job))break;stages.add(prev.job);
+   const s=io.batch(key),old=decode(s.raw),now=io.now();
+   if(!valid(s)||old?.state!=='CLEAN'||!proofFresh(reusable,s,now)||!old.view.next||old.view.next[0]>now)break;
+   const [,,lane,date,id]=old.view.next;
+   const task=reusable.proof.tasks.find(t=>t.date===date&&t.lane===plan.lanes[lane]&&hash([date,t.lane,t.planSha,t.jobSha,s.sourceSha])===id);
+   const allowed=prev.route==='C_MARKET_DATE'||prev.route==='C_FX_DATE'?['C_MARKET_DATE','C_FX_DATE','C_JOINT_DATE']:
+    prev.route==='C_JOINT_DATE'?['C_EVALUATE_DATE']:[];
+   if(!task||date!==prev.date||stages.has(id)||!allowed.includes(task.route)||!io.mayStart(task.costMs))break;
+   lastTerminal=null;try{result=wake(event,false,startedAt);}catch(e){
+    if(!readConflict(e))throw e;result=stop(deferred(e));break;
+   }
+  }
+  // No additional reads, stored data, secrets, or per-idle logs.
+  if(result.outcome!=='IDLE')try{console.info(JSON.stringify({kind:'C15_DISPATCH_OUTCOME',outcome:result.outcome}));}catch(_){}
+  return result;
+ }
+ return Object.freeze({scheduled,wake,reconcile,pointers,beginChange});
+}
+
+// Private GAS bindings. Called only by an independently reviewed owner
+// integration. The activation projection must be produced under the same
+// script lock by all pointer producers; it grants no financial authority.
+function _confirmedC15GasPorts734_(cfg,plan,owner){
+ const props=PropertiesService.getScriptProperties(),root='confirmed_install_'+cfg.epoch+'_';
+ const input='confirmed_input_v1_'+cfg.epoch+'_',c=_confirmedInputCanonical_;
+ const hash=owner.hash,bytes=s=>Utilities.newBlob(s).getBytes().length;
+ function batch(key){
+  const all=owner.firstBatch?.()||props.getProperties(),read=k=>JSON.parse(all[k]??'null');
+  const head=read(input+'head'),active=read(root+'market_source_plan_ref');
+  const link=read(root+'c15_projection_v1'),reg=read('confirmed_install_config_v1');
+  const ctrl=read(root+'control_ref'),lease=read(root+'renew_receipt_734'),clock=read(root+'renew_uid_734');
+  const renewalVerified=!!link&&!!head&&!!ctrl&&!!lease&&!!reg&&!!clock&&
+   Number.isSafeInteger(link.sourceGeneration)&&link.sourceGeneration>0&&
+   ['RENEWED','UNCHANGED_NOT_DUE'].includes(lease.outcome)&&
+   typeof ctrl.sha==='string'&&/^[a-f0-9]{64}$/.test(ctrl.sha)&&
+   reg.projectId===cfg.projectId&&reg.epoch===cfg.epoch&&reg.cloudAppId===cfg.cloudAppId&&
+   link.headSha===hash(c(head))&&link.registryDigest===hash(c(reg.triggers))&&
+   plan.target.some(t=>t.handler==='ownerRefreshSingleWriterClock734'&&t.uid===clock.uid)&&
+   lease.triggerVerified===true&&lease.mode==='CONFIRMED'&&lease.operatingSchedules===2&&
+   lease.controlSha===ctrl.sha&&lease.sourceGeneration===link.sourceGeneration&&
+   Number.isSafeInteger(lease.expiresAt)&&lease.expiresAt>Date.now();
+  const pins=['rolling_nav_inbox_observation_ref','c15_work_ref','c15_change_epoch','c15_registry_ref','c15_guard_ref','c15_clock_ack'];
+  const maintenance=Object.fromEntries(['C_NH_SESSION','C_DISPLAY'].map(route=>[route,all[root+'c15_maintenance_'+route]??null]));
+   return {head,maintenance,inputPins:pins.some(k=>all[root+k]!==undefined)?hash(c(pins.map(k=>all[root+k]??null))):null,raw:all[key]??null,pending:all[input+'pending']!==undefined,active,renewalVerified,
+   activation:active&&read(root+'rolling_domestic_activation_'+active.sha),
+   approval:read(root+'c15_owner_approval_ref'),registrySha:link?.targetSha,consumerSha:link?.consumerSha,
+   renewalUntil:lease?.expiresAt,
+   workPins:hash(c(pins.slice(0,-1).map(k=>all[root+k]??null))),sourceSha:link?.sourceSha,expiresAt:link?.expiresAt,changeVersion:link?.changeVersion,controlSha:ctrl?.sha};
+ }
+ return {...owner,hash,bytes,batch,now:()=>Date.now(),runNonce:()=>Utilities.getUuid(),
+  listOwnerTriggers:_snapshotGasOwnerTriggerInventory_,
+  readRegistry:()=>JSON.parse(props.getProperty('confirmed_install_config_v1')).triggers,
+  set(k,v){if(k!==root+'c15_due_v1'||bytes(v)>8192)throw Error('C15_PROPERTY');props.setProperty(k,v);},
+  tryLock(fn){const lock=LockService.getScriptLock();if(!lock.tryLock(0))return null;
+   try{return fn();}finally{lock.releaseLock();}}};
+}
+
+// Observability around the original refresh, not a new lease issuer. A
+// guard-only full check can occur between 31 and 26 minutes remaining.
+function _measureConfirmedC15Lease734_(io,refresh){
+ let start,live;
+ try{start=io.now();live=io.readLocalLease()||{};}catch(_){return refresh();}
+ const z=new Date(start+32400000),m=z.getUTCHours()*60+z.getUTCMinutes();
+ const limits=[live.controlUntil,live.fenceUntil,live.exclusionUntil],left=Math.min(...limits)-start;
+ const reason=live.manual?'MANUAL':m>=1315||m<=65?'MIDNIGHT_FULL':
+  !limits.every(Number.isSafeInteger)?'UNKNOWN_EXPIRY':left<=26*60000?'RENEWAL_WINDOW':
+  left<=31*60000?'GUARD_FULL':!Number.isSafeInteger(live.verifiedAt)||live.verifiedAt>start||
+  start-live.verifiedAt>720000?'MEMO_AGE':live.pending!==false||live.samePointers!==true?'STATE_DRIFT':'LIGHT_ELIGIBLE';
+ let outcome='FAILED';
+ try{const r=refresh();outcome=r.outcome;return r;}
+ finally{try{io.metric({reason,outcome,elapsedMs:io.now()-start});}catch(_){}}
+}

@@ -1,0 +1,967 @@
+// Private, opt-in only. io is supplied by the owner authority, never by a request.
+// The archive pin selects records. It grants no publication or Writer authority.
+function _archiveDayCandidate734_(env,cfg,date,io){
+ const fail=k=>{throw Error('ARCHIVE_DAY_'+k);};
+ const c=_confirmedInputCanonical_,sha=x=>env.hash(c(x)),same=(a,b)=>c(a)===c(b);
+ const read=(ref,kind)=>_readJointCashRecord734_(env,cfg,ref,kind);
+ const pin=k=>JSON.parse(env.get('confirmed_install_'+cfg.epoch+'_'+k)||'null');
+ const kst=t=>new Date(t+32400000).toISOString().slice(0,10);
+ const ref=pin('archive_day_'+date);
+ if(!ref)fail('EVIDENCE_LINK_MISSING');
+ const p=read(ref,'archive-day-734'),execution=io.execution||null;
+ if(execution){
+  execution.assertFresh();
+  if(execution.proof?.archiveSha!==ref.sha||execution.proof?.date!==date||
+     !same(execution.proof.base,p.expectedSource)||!same(execution.fxRef,p.fxRef))fail('EXECUTION_SCOPE');
+ }
+ if(p.scope!=='ARCHIVE_REPLAY_ONLY'||p.ownerReviewed!==true||p.date!==date||
+    !Number.isSafeInteger(p.expiresAt)||(!execution&&p.expiresAt<=env.now())||!(/^[a-f0-9]{64}$/).test(p.controlSha))fail('PIN');
+ const fxApprovalRef=execution?execution.fxApprovalRef:p.fxApprovalRef, executionControl=execution?execution.controlSha:p.controlSha;
+ const validUntil=execution?execution.expiresAt:p.expiresAt;
+ const prior=io.readBase(p.expectedSource,p.inputRefs?.[p.expectedSource.manifestSha]),base=_confirmedInputManifest_(prior,env.hash).source;
+ if(!same(base,p.expectedSource))fail('BASE');
+ const plan=read(p.planRef,'market-source-plan'),r=read(p.receiptRef,'market-source-result');
+ const jobs=plan.jobs.filter(j=>j.kind==='CLOSE'&&j.targetDate===date&&j.runDate===date&&j.handler==='runDailyPortfolioClose1900');
+ if(plan.scope!=='SOURCE_COLLECTION_ONLY'||plan.ownerReviewed!==true||jobs.length!==1||
+    r.planSha!==p.planRef.sha||!same(pin('market_source_'+r.jobSha),p.receiptRef)||
+    !_archivedMarketObservationInPlan734_(plan,r.observedAt,env.now())||
+    r.job.kind!=='CLOSE'||r.job.date!==date||r.job.codes.length!==p.codeCount||
+    r.result.retained.some(x=>x.provider!=='NH_REGULAR_CLOSE'))fail('NH');
+ const original=io.readBase(r.source,p.inputRefs?.[r.source.manifestSha]);
+ // Both independent anchor parsers verify the same retained response hashes.
+ // Read each exact RAW once per candidate (the locked final candidate uses
+ // a new cache and re-reads the server bytes, not the earlier snapshot).
+ const rawCache=new Map(),replayIo={...io.raw,hash:env.hash,readPrivateRaw(id){
+  if(!rawCache.has(id)){const bytes=io.raw.readPrivateRaw(id);if(bytes==null)return bytes;rawCache.set(id,bytes);}
+  return rawCache.get(id);
+ }};
+ const replay=b=>_replayScheduledMarketResultAgainstAnchor734_(b,{...r,receiptSha:p.receiptRef.sha},jobs[0],replayIo,false,original).extracts;
+ const close=replay(prior);
+ if(!same(close,replay(original))||close.length!==1||close[0].rows.length!==p.codeCount)fail('COVERAGE');
+ const nav=['F00001','F00002'].map(code=>{
+  const a=p.nav[code];
+  let v;
+  if(a?.source==='NAVER_FUNDGUIDE_ST'){
+   if(code!=='F00002'||a.status!==200||a.date!==date||!Number.isSafeInteger(a.observedAt)||a.observedAt>env.now())fail('NAV_RAW');
+   const retained=read(a.ref,'archive-kb-nav-original-734');
+   if(retained.date!==date||retained.observedAt!==a.observedAt||retained.rawSha!==a.rawSha||
+      retained.provider!==a.provider||retained.classId!==a.classId||retained.url!==a.url||
+      !same(pin('backup_standalone_'+a.ref.sha),a.ref))fail('NAV_RAW');
+   v=_replayArchiveKbOriginal734_(retained,{hash:env.hash,hashBytes:io.raw.hashBytes,
+    decodeBase64:io.codec.decodeRaw,decodeText:io.raw.decodeRaw});
+  }else{
+   const bytes=io.raw.readPrivateRaw(a.ref);
+   if(!bytes||!a.ref||io.raw.hashBytes(bytes)!==a.rawSha||!Number.isSafeInteger(a.observedAt)||
+      a.observedAt>env.now()||a.date!==date||a.status!==200)fail('NAV_RAW');
+   // The primary parser receives retained bytes only; URL binds class/range.
+   v=_collectIndependentNavPrimary734_({code,today:kst(a.observedAt),from:date,to:date,closed:[]},
+    {hash:env.hash,hashBytes:io.raw.hashBytes,get:url=>url===a.url?{status:200,bytes,text:io.raw.decodeRaw(bytes)}:null});
+  }
+  if(v.outcome!=='SOURCE_ONLY'||v.provider!==a.provider||v.classId!==a.classId||
+     v.rawSha!==a.rawSha||v.rows.length!==1||v.rows[0].date!==date)fail('NAV_PROVIDER');
+  const rows=[{...v.rows[0],effectiveDate:date}];
+  const n=_normalizeIndependentNavExtract734_(prior,{code,provider:v.provider,classId:v.classId,rows,
+   rowsSha:sha(rows),rawSha:v.rawSha,receiptSha:ref.sha,confirmed:true,sourceEvidenceVerified:true},env.hash);
+  if(n.rows.length!==1||prior.inputs.nav.data.some(x=>x[1]===code&&(x[0]===date||x[4]===date)))fail('NAV_CONFLICT');
+  return n.rows[0];
+ });
+ const fx=read(p.fxRef,'kmb-fx-source'),old=prior.inputs.fx;
+ const bytes=io.codec.decodeRaw(fx.base64);
+ if(!bytes||bytes.length>8000000||io.codec.hashBytes(bytes)!==fx.rawSha)fail('FX_RAW');
+ const rate=_planKmbMar734_(date,old.data,_decodeKmbXls734_(bytes),fx.first,fx.closed,date);
+ if(rate.status!=='APPEND_CANDIDATE_ONLY')fail('FX');
+ _verifyJointHistoricalKmb734_(env,cfg,{targetDate:date,expectedSource:base,controlSha:executionControl,
+  retainedFxRef:p.fxRef,historicalFxApplicationRef:fxApprovalRef,independentEvidenceSha:fxApprovalRef.sha,
+  status:'CHANGED_VERIFIED',data:old.data.concat([rate.candidate]),evidence:{origin:'KMB_MAR_2026',marketDates:{FX:date}}},old,read,{...io.codec,decodeText:io.raw.decodeRaw});
+ const evidence=JSON.parse(c(prior.inputs));
+ for(const [key,extra,market] of [['closingPrices',close[0].rows,'KRX'],['nav',nav,'KRX'],['fx',[rate.candidate],'FX']]){
+  const x=evidence[key];
+  if(x.marketDates[market]>date)fail('NEWER_MARKET');
+  x.data=x.data.concat(extra);
+  x.contentSha=sha(x.data);
+  x.revision='archive-'+ref.sha;
+  x.origin='ARCHIVE_EXACT_734';
+  if(x.asOf<date)x.asOf=date;
+  x.marketDates[market]=date;
+ }
+ // Non-market coverage comes from independently verified closeout lineage,
+ // never from price/NAV/FX arrival, the wall clock, or a requested date.
+ const stableKinds=['ledger','fundUnits','referenceData'];
+ if(stableKinds.some(k=>evidence[k].asOf<date)){
+  if(typeof io.readNonmarketCoverage!=='function')fail('NONMARKET_COVERAGE');
+  const proof=io.readNonmarketCoverage(prior);
+  if(proof?.date!==date||!same(proof.source,base)||!(/^[a-f0-9]{64}$/).test(proof.proofSha||'')||
+     stableKinds.some(k=>proof.components?.[k]!==evidence[k].contentSha))fail('NONMARKET_COVERAGE');
+  for(const k of stableKinds)if(evidence[k].asOf<date){
+   evidence[k].asOf=date;
+   evidence[k].revision='archive-continuity:'+proof.proofSha;
+  }
+ }
+ const inputs=Object.fromEntries(Object.keys(evidence).map(k=>[k,evidence[k].data]));
+ const {bundle,source}=_prepareConfirmedSourcePublication_(inputs,evidence,prior,env.hash);
+ const {manifest}=_confirmedInputManifest_(bundle,env.hash);
+ const {rows}=_makeConfirmedFinancialCalculator_()({date,kind:'DAILY_CLOSE',calculationVersion:bundle.calculationVersion,manifest,inputs});
+ if(execution)execution.assertFresh();
+ if(!Number.isSafeInteger(env.now())||env.now()>=validUntil||!same(pin('archive_day_'+date),ref))fail('PIN_DRIFT');
+ return {bundle,rows,expiresAt:Math.min(validUntil,read(fxApprovalRef,'joint-fx-application-734').expiresAt),binding:{date,base,source,controlSha:p.controlSha,archiveSha:ref.sha,rowsSha:sha(rows)}};
+}
+
+// The actual independent archive must match the complete snapshot journal
+// and exact baseline financial source. A prior generation is not sufficient.
+function _verifyArchiveBackup734_(env,cfg,ref,file,snapshot,base){
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(!/^[A-Za-z0-9_-]{15,180}$/.test(ref?.id||'')||!/^[a-f0-9]{64}$/.test(ref?.sha||'')||
+    ref.name!=='portfolio-backup-'+cfg.epoch+'-'+ref.sha+'.json')throw Error('ARCHIVE_DAY_BACKUP_REF');
+ if(typeof file==='function')file=file(ref);
+ if(file?.name!==ref.name||typeof file.text!=='string'||file.text.length>24000000)throw Error('ARCHIVE_DAY_BACKUP_READ');
+ const restored=_openConfirmedPortableBackup_(JSON.parse(file.text),env.hash);
+ if(restored.archiveSha!==ref.sha||restored.epoch!==cfg.epoch||!same(restored.snapshot,snapshot)||
+    !same(_confirmedInputManifest_(restored.bundle,env.hash).source,base))throw Error('ARCHIVE_DAY_BACKUP_BASE');
+ return restored;
+}
+
+// Each call advances at most one durable boundary. Resume from the actual
+// committed input and atomic snapshot journal, never from a success flag.
+// io.store uses the existing single authority lock. publishJointLocked must
+// CAS control + base and atomically bind the publication receipt to binding.
+function _resumeArchiveDay734_(env,cfg,date,stage,io){
+ const fail=k=>{throw Error('ARCHIVE_DAY_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
+ if(!Number.isSafeInteger(env.now())||typeof date!=='string'||env.projectId()!==cfg.projectId||!/^\d{4}-\d\d-\d\d$/.test(date)||
+    new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date||
+    [0,6].includes(new Date(date).getUTCDay())||date>=new Date(env.now()+32400000).toISOString().slice(0,10))fail('DATE');
+ const req={epoch:cfg.epoch,credential:io.credential,action:'read'};
+ const writer=_makeConfirmedInputSnapshotWriter_(io.store,cfg);
+ const capture=()=>writer.captureState(req);
+ const key=source=>_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,env.hash);
+ function complete(s){
+  const rows=s.head.rows.filter(x=>x[0]===date),hits=s.snapshot.journal.filter(x=>x.dates.includes(date));
+  if(!rows.length&&!hits.length)return false;
+  const r=hits[hits.length-1];
+  if(!rows.length||!r||r.outcome!=='PERSISTED'||r.eventId!==key(r.source)||
+     r.batchSha!==env.hash(JSON.stringify([{date,rows}]))||!same(r.dates,[date]))fail('PARTIAL_SNAPSHOT');
+  return true;
+ }
+ if(io.assertSettled)io.assertSettled();
+ const start=capture();
+ if(complete(start))return {status:'ALREADY_SAVED',date};
+ // Later saved days require a separate impact review. Do not silently
+ // advance history across a newer persisted valuation.
+ if(start.head.rows.some(x=>x[0]>date))fail('LATER_IMPACT');
+ const pinKey='confirmed_install_'+cfg.epoch+'_archive_day_'+date,pinBefore=env.get(pinKey);
+ const {bundle,rows,binding:b,expiresAt:candidateExpiry}=_archiveDayCandidate734_(env,cfg,date,io);
+ const head={generation:start.head.generation,digest:start.head.digest};
+ const proof={...b,head},execution=io.execution||null;
+ if(execution&&!same(proof,execution.proof))fail('EXECUTION_PROOF');
+ if(!same(start.head.source,b.base)&&!same(start.head.source,b.source))fail('STALE_BASE');
+ if(stage==='preview')return {status:'CANDIDATE',proof};
+ function check(s,published,action){
+  if(complete(s)||s.head.generation!==head.generation||s.head.digest!==head.digest||
+     !same(s.head.source,published?b.source:b.base)||!same(io.readJoint(date),published?b:null))fail('DRIFT');
+  const authority=io.inspectAuthority(date);
+  if(authority.pending!==false||authority.singleWriter!==true||
+     authority.controlSha!==(execution?execution.controlSha:published?authority.verifiedJointControlSha:b.controlSha)||
+     !/^[a-f0-9]{64}$/.test(authority.controlSha))fail('CONTROL');
+  // Restore the actual independently retained object. Bind the complete
+  // snapshot journal as well as the input manifest to the approved backup.
+  const receipt=io.readVerifiedRestore(date);
+  if(!receipt||!same(receipt.proof,proof)||!same(receipt.restored,proof))fail('RESTORE');
+  const ref=receipt.archiveRef;
+  _verifyArchiveBackup734_(env,cfg,ref,r=>io.backup.read(r),s.snapshot,b.base);
+  if(action==='preflight')return;
+  const a=io.readVerifiedApproval(date,action);
+  const at=env.now();
+  if(!Number.isSafeInteger(at)||!a||a.action!==action||!same(a.proof,proof)||!Number.isSafeInteger(a.notBefore)||
+     !Number.isSafeInteger(a.expiresAt)||at<a.notBefore||at>=a.expiresAt||
+     a.archiveSha!==ref.sha||a.controlSha!==authority.controlSha)fail('AUTHORITY');
+  return a;
+ }
+ const published=same(start.head.source,b.source);
+ // Owner read-only matching: before any input publication, derive the exact
+ // archived object identity from the current verified financial head. No
+ // backup creation or restore/approval pointer writes are performed here.
+ if(stage==='backup-review'){
+  if(published){check(start,true,'preflight');return {status:'INPUT_COMMITTED',date,proof,publicationAuthorized:false};}
+  const before=io.inspectAuthority(date);
+  if(before.pending!==false||before.singleWriter!==true||before.controlSha!==b.controlSha||io.readJoint(date)!==null)fail('CONTROL');
+  if(typeof io.matchExistingBackup!=='function')fail('BACKUP_LOOKUP_UNAVAILABLE');
+  const match=io.matchExistingBackup(date,proof);
+  const after=capture();
+  // This is read-only review: the original verified immutable candidate is
+  // reused, not re-read 37 NH responses. The actual write path replays them.
+  if(!same(after.head,start.head)||!same(after.snapshot,start.snapshot)||!same(io.inspectAuthority(date),before)||
+     io.readJoint(date)!==null||env.get(pinKey)!==pinBefore||env.now()>=candidateExpiry)fail('DRIFT');
+  if(!match?.ref)return {status:'BACKUP_REQUIRED',date,proof,expectedArchiveSha:match?.expectedArchiveSha,publicationAuthorized:false};
+  if(match.ref.sha!==match.expectedArchiveSha)fail('BACKUP_LOOKUP_BINDING');
+  _verifyArchiveBackup734_(env,cfg,match.ref,match.file,after.snapshot,b.base);
+  return {status:'BACKUP_MATCHED',date,proof,archiveRef:match.ref,restored:proof,readbackVerified:true,publicationAuthorized:false};
+ }
+ check(start,published,'preflight');
+ if(stage==='preflight')return {status:published?'INPUT_COMMITTED':'READY',proof};
+ function recheck(action){
+  const fresh=_archiveDayCandidate734_(env,cfg,date,io);
+  if(!same(fresh.binding,b)||!same(fresh.rows,rows))fail('REPLAY_DRIFT');
+  // Already under the same lock. Never acquire a nested GAS lock.
+  const locked=_makeConfirmedInputSnapshotWriter_({...io.store,lock:fn=>fn()},cfg);
+  const approval=check(locked.captureState(req),action==='save',action);
+  const guard=()=>{
+   const current=io.readVerifiedApproval(date,action),at=env.now();
+   if(!same(current,approval)||!Number.isSafeInteger(at)||at<approval.notBefore||
+      at>=Math.min(fresh.expiresAt,approval.expiresAt))fail('PIN_EXPIRED');
+   const currentAuthority=io.inspectAuthority(date);
+   if(currentAuthority.singleWriter!==true||currentAuthority.controlSha!==approval.controlSha)fail('CONTROL_DRIFT');
+  };
+  guard();
+  return guard;
+ }
+ if(stage==='publish'){
+  if(!published)io.store.lock(()=>{const guard=recheck('publish');io.publishJointLocked(bundle,b,guard,execution?execution.controlSha:b.controlSha);});
+  check(capture(),true,'preflight');
+  return {status:'INPUT_COMMITTED',proof};
+ }
+ if(stage!=='save'||!published)fail('STAGE');
+ const guarded=_makeConfirmedInputSnapshotWriter_({...io.store,publish(...args){
+  const guard=recheck('save');
+  if(io.publishSnapshotLocked)return io.publishSnapshotLocked(guard,...args);
+  return io.store.publish(...args);
+ }},cfg);
+ guarded.dispatch({...req,action:'save',eventId:key(b.source),source:b.source,
+  expectedGeneration:head.generation,expectedDigest:head.digest,batch:[{date,confirmed:true,rows}]});
+ const end=capture();
+ if(!complete(end)||!same(end.head.rows.filter(x=>x[0]===date),rows)||
+    !same(end.head.source,b.source)||!same(io.readJoint(date),b))fail('READBACK');
+ return {status:'PERSISTED',date,readbackVerified:true};
+}
+
+// Read-only owner adapter. Pins must be maintained by the trusted owner
+// authority under its existing lock. No pin creation or approval issuance.
+// Native input refs use the authority object format, not owner record names.
+function _archiveDayEvidencePorts734_(env,cfg,date){
+ const fail=k=>{throw Error('ARCHIVE_EVIDENCE_'+k);};
+ const prefix='confirmed_install_'+cfg.epoch+'_archive_day_'+date+'_';
+ const same=(a,b)=>_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ if(env.projectId()!==cfg.projectId||typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||
+    new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date)fail('SCOPE');
+ function pinned(key,read){
+  const before=env.get(prefix+key);
+  if(!before)fail('MISSING');
+  const value=read(JSON.parse(before));
+  if(env.get(prefix+key)!==before)fail('DRIFT');
+  return value;
+ }
+ function record(day,action){
+  if(day!==date||!['restore','publish','save'].includes(action))fail('ACTION');
+  return pinned(action,ref=>{
+   const v=_readJointCashRecord734_(env,cfg,ref,'archive-day-'+action+'-734');
+   if(v.scope!=='EXACT_ARCHIVE_DAY_734'||v.ownerReviewed!==true||v.action!==action||
+      v.date!==date||v.proof?.date!==date||!Number.isSafeInteger(v.reviewedAt)||
+      !Number.isSafeInteger(env.now())||v.reviewedAt>env.now())fail('REVIEW');
+   if(action==='restore'){
+    if(v.readbackVerified!==true||!same(v.restored,v.proof))fail('RESTORE');
+   }else if(!Number.isSafeInteger(v.notBefore)||v.notBefore<v.reviewedAt||
+            !Number.isSafeInteger(v.expiresAt)||v.notBefore>env.now()||env.now()>=v.expiresAt)fail('WINDOW');
+   return v;
+  });
+ }
+ return Object.freeze({
+  readBase(source,embedded){
+   const seq=source.sourceGeneration;
+   if(!Number.isSafeInteger(seq)||seq<1||!/^[a-f0-9]{64}$/.test(source.manifestSha))fail('SOURCE');
+   const key='input_'+source.manifestSha;
+   const read=ref=>{
+    if(!ref||ref.seq!==seq||!/^[A-Za-z0-9_-]{15,180}$/.test(ref.id)||!/^[a-f0-9]{64}$/.test(ref.sha)||
+       ref.name!=='portfolio-confirmed-'+cfg.epoch+'-input-'+seq+'-'+ref.sha+'.json')fail('REF');
+    const f=env.readAppData(ref);
+    if(f?.name!==ref.name||typeof f.text!=='string'||env.hash(f.text)!==ref.sha)fail('DIGEST');
+    const o=JSON.parse(f.text);
+    if(o.kind!=='input'||o.epoch!==cfg.epoch||o.seq!==seq||
+       !same(_confirmedInputManifest_(o.value,env.hash).source,source))fail('INPUT');
+    return o.value;
+   };
+   if(embedded===undefined)return pinned(key,read);
+   const prior=env.get(prefix+key);
+   if(prior!=null&&!same(JSON.parse(prior),embedded))fail('INPUT_REF_CONFLICT');
+   const value=read(embedded);
+   if(env.get(prefix+key)!==prior)fail('DRIFT');
+   return value;
+  },
+  readVerifiedRestore:day=>record(day,'restore'),
+  readVerifiedApproval(day,action){
+   if(action!=='publish'&&action!=='save')fail('ACTION');
+   return record(day,action);
+  }
+ });
+}
+
+// Private adapter for the existing input authority. One master pointer
+// publishes both the new object reference and its recovery receipt. No
+// secondary property write, scheduler journal mutation or pending cleanup.
+// inspect must read owner controls without reacquiring the authority lock.
+function _archiveDayJointPorts734_(env,cfg,date,port,inspect){
+ const fail=k=>{throw Error('ARCHIVE_JOINT_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
+ if(env.projectId()!==cfg.projectId||typeof inspect!=='function'||!/^\d{4}-\d\d-\d\d$/.test(date))fail('SCOPE');
+ let locked=false,snapshotGuard=null;
+ const authority=_makeConfirmedInputAuthority_({...port,setHead:next=>{
+  if(!locked||!snapshotGuard||env.get(key)!=null)fail('SNAPSHOT_GUARD');
+  snapshotGuard();
+  port.setHead(next);
+ },lock:fn=>port.lock(()=>{
+  if(locked)fail('NESTED');
+  locked=true;
+  try{return fn();}finally{locked=false;}
+ })},cfg);
+ const key='confirmed_install_'+cfg.epoch+'_joint_market734_'+date;
+ function clear(){
+  if(port.getPending()!==null||env.get(key)!=null)fail('UNRESOLVED');
+ }
+ function readJoint(day){
+  if(date!==day)fail('DATE');
+  clear();
+  const h=port.getHead(),r=h.archiveDay734;
+  if(r===undefined)return null;
+  if(h.epoch!==cfg.epoch||!r?.binding||r.sha!==env.hash(c(r.binding))||!/^[a-f0-9]{64}$/.test(r.inputSha||'')||
+     !Number.isSafeInteger(r.binding.source?.sourceGeneration)||r.binding.source.sourceGeneration>h.input.seq||
+     (r.binding.source.sourceGeneration===h.input.seq&&r.inputSha!==h.input.sha))fail('RECEIPT');
+  if(r.binding.date===date&&r.binding.source.sourceGeneration!==h.input.seq)fail('RECEIPT');
+  if(r.binding.date!==date){
+   // A completed older archive receipt may remain on the current master
+   // head. It is not a permit for this date. Require its actual saved rows
+   // and exact journal before allowing the next previously missing day.
+   if(typeof r.binding.date!=='string'||r.binding.date>=date)fail('OTHER_DAY');
+   const verify=()=>{
+    if(!same(port.getHead(),h)||port.getPending()!==null)fail('DRIFT');
+    const snapshot=authority.io.readState(),day=r.binding.date;
+    const rows=snapshot.rows.filter(x=>x[0]===day),hits=snapshot.journal.filter(x=>x.dates.includes(day)),j=hits.at(-1);
+    if(!rows.length||env.hash(c(rows))!==r.binding.rowsSha||!j||j.outcome!=='PERSISTED'||!same(j.dates,[day])||
+       !same(j.source,r.binding.source)||j.eventId!==_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',day,r.binding.source,env.hash)||
+       j.batchSha!==env.hash(JSON.stringify([{date:day,rows}])))fail('OTHER_DAY');
+   };
+   if(locked)verify();else authority.io.lock(verify);
+   return null;
+  }
+  return r.binding;
+ }
+ function publishSnapshotLocked(guard,...args){
+  if(!locked||snapshotGuard)fail('SNAPSHOT_LOCK');
+  snapshotGuard=guard;
+  try{return authority.io.publish(...args);}finally{snapshotGuard=null;}
+ }
+ function publishJointLocked(bundle,binding,guard,executionControlSha=binding.controlSha){
+  if(!locked||binding.date!==date||readJoint(date)!==null||
+     !same(_confirmedInputManifest_(bundle,env.hash).source,binding.source))fail('LOCK_OR_BINDING');
+  const before=port.getHead();
+  let committed=null;
+  // The inner authority compares its own planned head shape. Strip only
+  // our extension after verifying the entire raw pointer on every read.
+  const inner=_makeConfirmedInputAuthority_({...port,lock:fn=>fn(),
+   getHead(){
+    const h=port.getHead();
+    if(!committed)return h;
+    if(!same(h,committed))fail('READBACK');
+    const {archiveDay734,...head}=h;
+    return before.archiveDay734===undefined?head:{...head,archiveDay734:before.archiveDay734};
+   },
+   setHead(next){
+    const a=inspect(date);
+    // The inner authority has staged exactly one immutable input under
+    // this lock. Reject any other pending record instead of mistaking
+    // our own expected pending marker for an unrelated write.
+    const pending=port.getPending(),expected={epoch:cfg.epoch,revision:next.revision,
+     objects:[{kind:'input',seq:next.input.seq,sha:next.input.sha,name:next.input.name}]};
+    if(committed||a.singleWriter!==true||a.controlSha!==executionControlSha||
+       !same(pending,expected)||env.get(key)!=null||!same(port.getHead(),before)||
+       !same(next.snapshot,before.snapshot)||next.input.seq!==binding.source.sourceGeneration)fail('DRIFT');
+    committed={...next,archiveDay734:{binding,sha:env.hash(c(binding)),inputSha:next.input.sha}};
+    guard();
+    port.setHead(JSON.parse(JSON.stringify(committed)));
+   }
+  },cfg);
+  const result=inner.publishInputs(bundle,binding.base);
+  if(result.outcome!=='PERSISTED'||!same(readJoint(date),binding))fail('COMMIT');
+ }
+ return Object.freeze({store:authority.io,readJoint,publishJointLocked,publishSnapshotLocked,assertSettled:()=>{if(port.getPending()!==null)fail('UNRESOLVED');},inspectAuthority:inspect});
+}
+
+// Shared owner-side coverage for historical preview, scheduled recovery and
+// locked replay. A same-day independent closeout and an unbroken immutable
+// generation (or a contiguous verified archive-publication chain) proves unchanged
+// non-market content. No new date, approval, or source records are written.
+function _archiveDayNonmarketCoverage734_(env,cfg,date,port,owner){
+ const fail=k=>{throw Error('ARCHIVE_NONMARKET_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),root='confirmed_install_'+cfg.epoch+'_';
+ const archiveKey=root+'joint_auto_closeout_'+date,controlKey=root+'control_ref';
+ let cache=null;
+ return prior=>{
+  const source=_confirmedInputManifest_(prior,env.hash).source;
+  if(cache){
+   if(!same(cache.proof.source,source)||!cache.stable())fail('DRIFT');
+   return cache.proof;
+  }
+  const raw=env.get(archiveKey),controlRaw=env.get(controlKey),h=port.getHead();
+  const close=JSON.parse(raw||'null'),control=JSON.parse(controlRaw||'null');
+  const start=Date.parse(date+'T00:00:00+09:00'),end=start+86400000;
+  if(!close||close.date!==date||!Number.isSafeInteger(close.capturedAt)||
+     close.capturedAt<start+22*3600000||close.capturedAt>=end||env.now()<end||!control?.sha||
+     port.getPending()!==null)fail('CLOSEOUT');
+  // A resumed save can still verify the exact prior immutable source only
+  // when this same date's atomically committed archive receipt binds it.
+  const joint=h?.archiveDay734;
+  if(h?.input?.seq!==source.sourceGeneration&&!(joint?.binding?.date===date&&
+     same(joint.binding.base,source)&&joint.sha===env.hash(c(joint.binding))&&
+     joint.inputSha===h.input.sha&&joint.binding.source.sourceGeneration===h.input.seq&&
+     h.input.seq===source.sourceGeneration+1))fail('SOURCE');
+  const a=_makeConfirmedInputAuthority_(port,cfg);
+  const snapshot=a.io.lock(()=>a.io.readState());
+  const dates=[...new Set(snapshot.rows.map(r=>r[0]))].sort();
+  if(dates.some(d=>d>=date))fail('LATER_SNAPSHOT');
+  const predecessorKey=dates.length?root+'joint_market734_'+dates.at(-1):null;
+  const predecessorRaw=predecessorKey?env.get(predecessorKey):null;
+  const predecessor=same(close.source,source)?null:_verifiedJointRecoveryPredecessor734_(
+   env,cfg,a,control,{prior,dates},date,{scope:'ARCHIVE_LINEAGE_READ_ONLY_734'});
+  const backup=owner.openExternalBackup(owner.readBackupPolicy());
+  const result=_reviewArchiveBackupLineage734_(env,cfg,date,close,prior,backup,predecessor,true);
+  if(!['EXACT_ARCHIVE_VERIFIED','PREDECESSOR_LINEAGE_VERIFIED'].includes(result.outcome))fail('LINEAGE');
+  const stable=()=>env.get(archiveKey)===raw&&env.get(controlKey)===controlRaw&&
+   (!predecessorKey||env.get(predecessorKey)===predecessorRaw)&&
+   (!predecessor?.pinDigests||predecessor.pinDigests.every(([k,v])=>env.get(k)!==null&&env.hash(env.get(k))===v))&&
+   same(port.getHead(),h)&&port.getPending()===null;
+  if(!stable())fail('DRIFT');
+  const components=Object.fromEntries(['ledger','fundUnits','referenceData'].map(k=>[k,prior.inputs[k].contentSha]));
+  const proof={date,source,components,proofSha:env.hash(c({date,source,components,archiveSha:result.archiveSha,
+   inputObjectSha:close.inputObjectSha,capturedAt:close.capturedAt,oldSource:result.oldSource,predecessor}))};
+  cache={proof,stable};return proof;
+ };
+}
+
+// A reviewed recovery consent binds the existing immutable calculation and
+// restore proof; it is not a lease or a publication permit. At each durable
+// stage use the *current* verified owner control to mint a short exact permit.
+// Never overwrite the archive/restore pins or reuse an expired permit.
+function _archiveDayFreshExecution734_(env,cfg,date,stage,port,owner,inspect,evidence){
+ const fail=k=>{throw Error('ARCHIVE_EXECUTION_'+k);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>a!=null&&b!=null&&c(a)===c(b);
+ const root='confirmed_install_'+cfg.epoch+'_',key=root+'archive_day_'+date+'_consent';
+ const raw=env.get(key);
+ if(raw==null)return null;
+ if(!['publish','save'].includes(stage))fail('ACTION');
+ const a=_makeConfirmedInputAuthority_(port,cfg),state=a.inspect(),snapshot=a.io.lock(()=>a.io.readState()),h=port.getHead();
+ // Never emit a new permit for an already saved day, even after consent expires.
+ if(snapshot.rows.some(r=>r[0]===date)||snapshot.journal.some(r=>r.dates.includes(date)))return null;
+ const now=env.now(),consentRef=JSON.parse(raw),consent=_readJointCashRecord734_(env,cfg,consentRef,'archive-day-consent-734');
+ const linkKey=root+'archive_day_'+date,restoreKey=linkKey+'_restore',linkRaw=env.get(linkKey),restoreRaw=env.get(restoreKey);
+ const linkRef=JSON.parse(linkRaw||'null'),restoreRef=JSON.parse(restoreRaw||'null');
+ if(consent.scope!=='ARCHIVE_EXACT_RECOVERY_CONSENT_734'||consent.ownerReviewed!==true||consent.date!==date||
+    typeof consent.approvalReceipt!=='string'||!consent.approvalReceipt||
+    !Number.isSafeInteger(consent.reviewedAt)||consent.reviewedAt>now||
+    !Number.isSafeInteger(consent.expiresAt)||now>=consent.expiresAt||
+    consent.expiresAt-consent.reviewedAt>7200000||
+    !same(consent.linkRef,linkRef)||!same(consent.restoreRef,restoreRef))fail('CONSENT');
+ const restore=evidence.readVerifiedRestore(date),proof=restore.proof;
+ if(!same(restore.restored,proof)||!same(consent.proof,proof)||proof.archiveSha!==linkRef.sha||
+    consent.backupSha!==restore.archiveRef?.sha)fail('PROOF');
+ const joint=h.archiveDay734,committed=same(state.source,proof.source);
+ if(state.pending!==false||snapshot.generation!==proof.head.generation||snapshot.digest!==proof.head.digest||
+    snapshot.rows.some(r=>r[0]>date)||env.get(root+'joint_market734_'+date)!==null||
+    (committed?(!joint||!same(joint.binding,{date:proof.date,base:proof.base,source:proof.source,
+     controlSha:proof.controlSha,archiveSha:proof.archiveSha,rowsSha:proof.rowsSha})||joint.sha!==env.hash(c(joint.binding))||joint.inputSha!==h.input.sha):
+     (!same(state.source,proof.base)||stage!=='publish'||joint?.binding?.date===date)))fail('HEAD');
+ const controlRaw=env.get(root+'control_ref'),controlRef=JSON.parse(controlRaw||'null'),admitted=inspect(date);
+ if(admitted.singleWriter!==true||admitted.pending!==false||admitted.controlSha!==controlRef?.sha)fail('CONTROL');
+ const control=_readJointCashRecord734_(env,cfg,controlRef,'control');
+ const link=_readJointCashRecord734_(env,cfg,linkRef,'archive-day-734');
+ const oldName='portfolio-owner-'+cfg.epoch+'-control-'+proof.controlSha+'.json';
+ const oldHits=env.find(oldName);
+ if(!Array.isArray(oldHits)||oldHits.length!==1||oldHits[0].name!==oldName)fail('OLD_CONTROL');
+ const old=_readJointCashRecord734_(env,cfg,{id:oldHits[0].id,name:oldName,sha:proof.controlSha},'control');
+ // Both controls are verified immutable records for this exact project;
+ // active owner fence independently validates the live exclusion/lease.
+ for(const v of [old,control])if(v.mode!=='CONFIRMED'||v.ownerReviewed!==true||v.routeActive!==true||v.writesOpen!==true)fail('CONTROL_SCOPE');
+ if(link.controlSha!==proof.controlSha||!same(link.expectedSource,proof.base))fail('LINK');
+ const oldFx=_readJointCashRecord734_(env,cfg,link.fxApprovalRef,'joint-fx-application-734'),fx=_readJointCashRecord734_(env,cfg,link.fxRef,'kmb-fx-source');
+ if(oldFx.ownerReviewed!==true||oldFx.scope!=='HISTORICAL_KMB_EXACT_DATE_734'||oldFx.effectiveDate!==date||oldFx.sourceDate!==date||
+    oldFx.controlSha!==proof.controlSha||!same(oldFx.expectedSource,proof.base)||!same(oldFx.rawRef,link.fxRef)||
+    oldFx.rawSha!==fx.rawSha||oldFx.observedAt!==fx.observedAt||oldFx.calendarEvidenceSha!==fx.calendarEvidenceSha||oldFx.calendarStatus!=='OPEN')fail('FX_EVIDENCE');
+ const closeout=JSON.parse(env.get(root+'joint_auto_closeout_'+date)||'null');
+ if(closeout?.archiveRef?.sha!==oldFx.closeoutEvidenceSha)fail('CLOSEOUT');
+ const expiresAt=Math.min(control.expiresAt,consent.expiresAt);
+ if(!Number.isSafeInteger(expiresAt)||expiresAt-now<480000)fail('WINDOW_SHORT');
+ const assertFresh=()=>{
+  if(env.get(key)!==raw||env.get(linkKey)!==linkRaw||env.get(restoreKey)!==restoreRaw||
+     env.get(root+'control_ref')!==controlRaw||env.now()>=expiresAt)fail('DRIFT');
+ };
+ assertFresh();
+ const fxApprovalRef=_issueJointCashRecord734_(env,cfg,'joint-fx-application-734',{
+  expectedSource:proof.base,calendarEvidenceSha:fx.calendarEvidenceSha,observedAt:fx.observedAt,rawSha:fx.rawSha,
+  ownerReviewed:true,scope:'HISTORICAL_KMB_EXACT_DATE_734',effectiveDate:date,sourceDate:date,rawRef:link.fxRef,
+  controlSha:controlRef.sha,closeoutEvidenceSha:oldFx.closeoutEvidenceSha,calendarStatus:'OPEN',expiresAt,consentRef});
+ assertFresh();
+ const fields={scope:'EXACT_ARCHIVE_DAY_734',ownerReviewed:true,action:stage,date,reviewedAt:now,
+  notBefore:now,expiresAt,proof,archiveSha:restore.archiveRef.sha,controlSha:controlRef.sha,consentRef,fxApprovalRef};
+ const permission=_issueJointCashRecord734_(env,cfg,'archive-day-'+stage+'-734',fields);
+ // Keep the first immutable stage record as terminal proof for the existing
+ // rolling queue. Rebound permits are new objects; never overwrite a pin.
+ const stageKey=linkKey+'_'+stage,previous=env.get(stageKey);
+ if(previous!==null){
+  const prior=_readJointCashRecord734_(env,cfg,JSON.parse(previous),'archive-day-'+stage+'-734');
+  if(!same(prior.proof,proof)||prior.action!==stage||prior.archiveSha!==restore.archiveRef.sha)fail('STAGE_CONFLICT');
+ }else{
+  assertFresh();if(env.get(stageKey)!==null)fail('STAGE_DRIFT');
+  env.set(stageKey,JSON.stringify(permission));if(env.get(stageKey)!==JSON.stringify(permission))fail('STAGE_READBACK');
+ }
+ assertFresh();
+ return Object.freeze({proof,controlSha:controlRef.sha,fxRef:link.fxRef,fxApprovalRef,expiresAt,assertFresh,
+  readApproval(day,action){
+   assertFresh();
+   if(day!==date||action!==stage)fail('ACTION');
+   const v=_readJointCashRecord734_(env,cfg,permission,'archive-day-'+stage+'-734');
+   if(!same(consentRef,v.consentRef)||!same(fxApprovalRef,v.fxApprovalRef)||!same(proof,v.proof)||
+      v.controlSha!==controlRef.sha||v.action!==stage||v.expiresAt!==expiresAt)fail('PERMIT');
+   return v;
+  }});
+}
+
+// Compose only existing owner and authority ports, never an HTTP request or
+// a scheduler. The owner lease is acquired before the authority ScriptLock.
+function _runConfirmedArchivedDay734_(env,ports,port,raw,codec,date,stage,scheduled=null){
+ const cfg=ports?.cfg,owner=ports?.ownerIo;
+ const fail=k=>{throw Error('ARCHIVE_OWNER_'+k);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!cfg||env.projectId()!==cfg.projectId||!['preview','preflight','backup-review','publish','save'].includes(stage))fail('SCOPE');
+ if(typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||!Number.isFinite(Date.parse(date+'T00:00:00Z'))||
+    new Date(date+'T00:00:00Z').toISOString().slice(0,10)!==date||[0,6].includes(new Date(date).getUTCDay())||
+    date>=new Date(env.now()+32400000).toISOString().slice(0,10))fail('DATE');
+ // Owner marked 12/17 completed. The generic route cannot re-publish it.
+ if(date==='2026-12-17'&&['publish','save'].includes(stage))fail('DEC17_COMPLETED');
+ return owner.withVerifiedReadFence(()=>{
+  const refKey='confirmed_install_'+cfg.epoch+'_control_ref';
+  function inspect(day){
+   if(day!==date)fail('DATE');
+   const before=env.get(refKey),ctl=owner.readOwnerControl(),ref=JSON.parse(before||'null');
+   if(!hex(ref?.sha)||!Number.isSafeInteger(env.now())||
+      ctl.ownerVerified!==true||ctl.epoch!==cfg.epoch||ctl.projectId!==cfg.projectId||
+      ctl.packageSha!==cfg.packageSha||ctl.purpose!=='CONFIRMED_PRODUCTION'||
+      ctl.routeActive!==true||ctl.newWritersOpen!==true||ctl.legacyExcluded!==true)fail('CONTROL');
+   const head=port.getHead(),pending=port.getPending();
+   const linked=owner.readLinkedPublication();
+   if(linked&&!linked.expired&&linked.expectedSource?.sourceGeneration===head?.input?.seq)fail('LINKED_PUBLICATION');
+   if(env.get(refKey)!==before)fail('CONTROL_DRIFT');
+   const joint=head?.archiveDay734;
+   // A resumed stage uses the original verified joint binding. A changed
+   // owner control cannot be silently accepted as the same approval.
+   return {controlSha:ref.sha,verifiedJointControlSha:joint?.binding?.controlSha??null,
+    pending:pending!==null,singleWriter:true};
+  }
+  const admitted=inspect(date);
+  if(admitted.pending)fail('PENDING');
+  const evidence=_archiveDayEvidencePorts734_(env,cfg,date);
+  if(scheduled!==null){
+   const handler='runPendingTradeSnapshotRebuild',auth=scheduled.approval,c=_confirmedInputCanonical_,renewable=scheduled.renewableConsent===true,
+    key='confirmed_install_'+cfg.epoch+'_archive_day_'+date+'_'+(renewable?'consent':stage);
+   if(!['publish','save'].includes(stage)||scheduled.handler!==handler||!scheduled.budget?.mayStart(renewable?300000:150000)||
+      env.get(key)!==scheduled.pin||auth?.scheduledRecoveryScope!=='EXACT_REVIEWED_EXPIRED_TARGET_734'||
+      auth.scheduledHandler!==handler)fail('SCHEDULED_APPROVAL');
+   if(renewable){
+    const consent=_readJointCashRecord734_(env,cfg,JSON.parse(scheduled.pin),'archive-day-consent-734');
+    if(consent.scope!=='ARCHIVE_EXACT_RECOVERY_CONSENT_734'||consent.ownerReviewed!==true||consent.date!==date||
+       env.now()>=consent.expiresAt||c(consent)!==c(auth))fail('SCHEDULED_APPROVAL');
+   }else if(c(evidence.readVerifiedApproval(date,stage))!==c(auth))fail('SCHEDULED_APPROVAL');
+   _confirmExistingSnapshotTrigger_(cfg,scheduled.event,handler,{listOwnerTriggers:ports.operatingIo.listOwnerTriggers,
+    now:ports.operatingIo.now,hash:ports.operatingIo.hash,runNonce:ports.operatingIo.runNonce});
+   const today=new Date(env.now()+32400000).toISOString().slice(0,10);
+   const a=_makeConfirmedInputAuthority_(port,cfg),snapshot=a.io.lock(()=>a.io.readState());
+   if(_jointOutstandingCashDates734_(env,cfg,today,d=>_verifiedRetainedJointTerminal734_(env,cfg,d,snapshot)).length)fail('SCHEDULED_JOURNAL');
+   const due=_selectJointRollingDueDate734_(env,cfg,today,false,(d,sha)=>
+    env.get('confirmed_install_'+cfg.epoch+'_archive_day_'+d+'_save')!==null&&!!_jointRollingSavedProof734_(env,cfg,d,snapshot,sha));
+   if(due?.outcome!=='JOINT_CASH_PREDECESSOR_POLICY_EXPIRED'||due.date!==date||env.get(key)!==scheduled.pin)
+    fail('SCHEDULED_PREDECESSOR');
+  }
+  const joint=_archiveDayJointPorts734_(env,cfg,date,port,inspect);
+  const execution=(scheduled===null||scheduled.renewableConsent===true)&&['publish','save'].includes(stage)?_archiveDayFreshExecution734_(env,cfg,date,stage,port,owner,inspect,evidence):null;
+  const io={...evidence,...joint,raw,codec,execution,...(execution?{readVerifiedApproval:execution.readApproval}:{}),readNonmarketCoverage:_archiveDayNonmarketCoverage734_(env,cfg,date,port,owner),credential:ports.operatingIo.readOwnerCredential(),
+   matchExistingBackup(day,proof){
+    if(day!==date||proof.date!==date)fail('BACKUP_SCOPE');
+    const h=port.getHead(),authority=_makeConfirmedInputAuthority_(port,cfg),policy=owner.readBackupPolicy();
+    const archive=authority.exportBackup(policy.seed,h);
+    const matches=archive.payload.evidence.current;
+    if(_confirmedInputCanonical_(matches.source)!==_confirmedInputCanonical_(proof.base)||
+       matches.snapshotDigest!==proof.head.digest||h.snapshot.seq!==proof.head.generation)fail('BACKUP_BASE');
+    const external=owner.openExternalBackup(policy);
+    if(typeof external.findFinancialArchive!=='function')fail('BACKUP_LOOKUP_UNAVAILABLE');
+    const found=external.findFinancialArchive(cfg.epoch,archive.archiveSha);
+    const current=inspect(date);
+    if(_confirmedInputCanonical_(port.getHead())!==_confirmedInputCanonical_(h)||current.pending||current.controlSha!==admitted.controlSha)fail('BACKUP_CONTROL_DRIFT');
+    if(!found)return {expectedArchiveSha:archive.archiveSha};
+    if(found.sha!==archive.archiveSha)fail('BACKUP_LOOKUP_BINDING');
+    return {expectedArchiveSha:archive.archiveSha,ref:found,file:external.read(found,true)};
+   },
+   backup:{read(ref){
+    const b=owner.openExternalBackup(owner.readBackupPolicy()).read(ref,true);
+    const current=inspect(date);
+    if(!b||b.name!==ref.name||current.controlSha!==admitted.controlSha)fail('BACKUP_CONTROL_DRIFT');
+    return b;
+   }}};
+  return _resumeArchiveDay734_(env,cfg,date,stage,io);
+ });
+}
+
+// Compatibility only: the existing named owner route remains exact Dec18.
+function _runConfirmedArchivedDecember18_734_(env,ports,port,raw,codec,stage){
+ return _runConfirmedArchivedDay734_(env,ports,port,raw,codec,'2026-12-18',stage);
+}
+
+// Link only a reviewed evidence manifest, never a Writer permit or financial
+// value. Deterministic bytes recover a lost object acknowledgement without a
+// second create; an occupied or ambiguous pointer is never replaced.
+function _linkReviewedArchiveDayEvidence734_(env,cfg,date,review,io){
+ const fail=k=>{throw Error('ARCHIVE_LINK_'+k);};
+ const canon=_confirmedInputCanonical_,same=(a,b)=>canon(a)===canon(b);
+ const hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ const id=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(v);
+ const now=env.now(),parsed=new Date(date+'T00:00:00Z');
+ if(env.projectId()!==cfg.projectId||typeof date!=='string'||!/^\d{4}-\d\d-\d\d$/.test(date)||
+    !Number.isSafeInteger(now)||Number.isNaN(parsed.getTime())||parsed.toISOString().slice(0,10)!==date||
+    [0,6].includes(parsed.getUTCDay())||date>=new Date(now+32400000).toISOString().slice(0,10))fail('DATE');
+ if(!review||review.scope!=='LINK_ARCHIVE_EVIDENCE_ONLY'||review.ownerReviewed!==true||review.date!==date||
+    !Number.isSafeInteger(review.reviewedAt)||review.reviewedAt>now||
+    !Number.isSafeInteger(review.expiresAt)||now>=review.expiresAt||!hex(review.controlSha))fail('REVIEW');
+ const missing=[];
+ for(const [k,label] of [['expectedSource','BASE'],['planRef','NH_PLAN'],['receiptRef','NH_RECEIPT'],
+    ['fxRef','FX_RAW'],['fxApprovalRef','FX_APPROVAL']])if(!review[k])missing.push(label);
+ for(const [k,label] of [['F00001','HANWHA_NAV'],['F00002','KB_NAV']])if(!review.nav?.[k]?.ref)missing.push(label);
+ if(missing.length)return {outcome:'ARCHIVE_EVIDENCE_REQUIRED',date,missing,publicationAuthorized:false};
+ if(!Number.isSafeInteger(review.codeCount)||review.codeCount<1)fail('COVERAGE');
+ // Validate both immutable input anchors from the market receipt. Embed
+ // them in the one manifest; do not manufacture per-generation pointers.
+ const retained=_readJointCashRecord734_(env,cfg,review.receiptRef,'market-source-result');
+ const anchors=[...new Set([review.expectedSource?.manifestSha,retained.source?.manifestSha])];
+ if(anchors.some(k=>!hex(k)))fail('INPUT_ANCHOR');
+ for(const k of anchors)if(!review.inputRefs?.[k])missing.push(k===review.expectedSource.manifestSha?'BASE_INPUT_REF':'NH_INPUT_REF');
+ if(missing.length)return {outcome:'ARCHIVE_EVIDENCE_REQUIRED',date,missing,publicationAuthorized:false};
+ const inputRefs=Object.fromEntries(anchors.map(k=>{
+  const r=review.inputRefs[k];return [k,{id:r.id,name:r.name,sha:r.sha,seq:r.seq}];
+ }));
+ const key='confirmed_install_'+cfg.epoch+'_archive_day_'+date, before=env.get(key);
+ const kind='archive-day-734';
+ const manifest={epoch:cfg.epoch,projectId:cfg.projectId,cloudAppId:cfg.cloudAppId,packageSha:cfg.packageSha,kind,
+  date,scope:'ARCHIVE_REPLAY_ONLY',ownerReviewed:true,expiresAt:review.expiresAt,controlSha:review.controlSha,
+  expectedSource:review.expectedSource,inputRefs,codeCount:review.codeCount,planRef:review.planRef,receiptRef:review.receiptRef,
+  nav:Object.fromEntries(['F00001','F00002'].map(k=>{
+   const n=review.nav[k];return [k,{ref:n.ref,date:n.date,status:n.status,observedAt:n.observedAt,
+    url:n.url,provider:n.provider,classId:n.classId,rawSha:n.rawSha,
+    ...(n.source===undefined?{}:{source:n.source})}];
+  })),fxRef:review.fxRef,fxApprovalRef:review.fxApprovalRef};
+ const body=canon(manifest),sha=env.hash(body),name='portfolio-owner-'+cfg.epoch+'-'+kind+'-'+sha+'.json';
+ const live=io.inspect();
+ if(live.pending!==false||live.singleWriter!==true||live.controlSha!==review.controlSha||
+    !same(live.source,review.expectedSource))fail('CONTROL');
+ let validUntil=review.expiresAt;
+ const validate=e=>{
+  const expiry=io.validate(e)?.expiresAt;
+  if(!Number.isSafeInteger(expiry))fail('PROOF_WINDOW');
+  validUntil=Math.min(validUntil,expiry);
+ };
+ const stable=()=>{
+  if(env.get(key)!==before||!same(io.inspect(),live)||env.now()>=validUntil)fail('DRIFT');
+ };
+ if(before!==null){
+  let ref;try{ref=JSON.parse(before);}catch(_){fail('EXISTING_REF');}
+  const current=_readJointCashRecord734_(env,cfg,ref,kind);
+  if(!same(current.inputRefs===undefined?{...current,inputRefs}:current,manifest))fail('EXISTING_CONFLICT');
+  validate(env);
+  stable();
+  return {outcome:'ARCHIVE_EVIDENCE_REUSED',date,publicationAuthorized:false};
+ }
+ let ref;
+ if(review.archiveRef!==undefined){
+  ref=review.archiveRef;
+  const current=_readJointCashRecord734_(env,cfg,ref,kind);
+  if(!same(current.inputRefs===undefined?{...current,inputRefs}:current,manifest))fail('RETAINED_CONFLICT');
+  validate({...env,get:k=>k===key?JSON.stringify(ref):env.get(k)});
+ }else{
+  // Give the verifier candidate metadata in memory; all original files
+  // and source receipts still pass their real immutable readers.
+  const localRef={id:'archive-review-local',name,sha};
+  validate({...env,get:k=>k===key?JSON.stringify(localRef):env.get(k),
+   readAppData:r=>same(r,localRef)?{name,text:body}:env.readAppData(r)});
+  stable();
+  let rows=env.find(name);
+  if(!Array.isArray(rows)||rows.length>1)fail('LOOKUP');
+  if(!rows.length){
+   const created=env.create(name,body);
+   rows=env.find(name);
+   if(!Array.isArray(rows)||rows.length!==1||!id(created?.id)||rows[0]?.id!==created.id)fail('CREATE_UNCERTAIN');
+  }
+  ref={id:rows[0]?.id,name,sha};
+  const verified=_readJointCashRecord734_(env,cfg,ref,kind);
+  if(!same(verified,manifest))fail('READBACK');
+ }
+ return io.commit(()=>{
+  const current=_readJointCashRecord734_(env,cfg,ref,kind);
+  if(!same(current.inputRefs===undefined?{...current,inputRefs}:current,manifest))fail('READBACK');
+  stable();
+  env.set(key,JSON.stringify(ref));
+  if(env.get(key)!==JSON.stringify(ref))fail('PIN_UNCERTAIN');
+  return {outcome:'ARCHIVE_EVIDENCE_LINKED',date,retainedManifest:review.archiveRef!==undefined,publicationAuthorized:false};
+ });
+}
+
+// Owner-only common entry, not a trigger or web action. The owner fence
+// precedes the ScriptLock; final commit changes one evidence pointer only.
+function _ownerLinkReviewedArchiveDay734_(env,ports,port,raw,codec,review){
+ const owner=ports.ownerIo,cfg=ports.cfg,date=review?.date;
+ return owner.withVerifiedReadFence(()=>{
+  const controlKey='confirmed_install_'+cfg.epoch+'_control_ref';
+  const authority=_makeConfirmedInputAuthority_(port,cfg);
+  const capture=_makeConfirmedInputSnapshotWriter_(authority.io,cfg).captureState({
+   epoch:cfg.epoch,credential:ports.operatingIo.readOwnerCredential(),action:'read'});
+  if(capture.head.rows.some(r=>r[0]>=date)||capture.snapshot.journal.some(r=>r.dates.includes(date)))
+   throw Error('ARCHIVE_LINK_SNAPSHOT_EXISTS_OR_LATER');
+  const baseline=_confirmedInputCanonical_(port.getHead()),controlRaw=env.get(controlKey);
+  const capSource=capture.head.source;
+  const inspect=()=>{
+   const h=port.getHead(),c=owner.readOwnerControl(),control=JSON.parse(controlRaw||'null'),linked=owner.readLinkedPublication();
+   if(_confirmedInputCanonical_(h)!==baseline||env.get(controlKey)!==controlRaw||
+      c.ownerVerified!==true||c.epoch!==cfg.epoch||c.projectId!==cfg.projectId||
+      c.packageSha!==cfg.packageSha||c.purpose!=='CONFIRMED_PRODUCTION'||
+      c.routeActive!==true||c.newWritersOpen!==true||c.legacyExcluded!==true||
+      h?.input?.seq!==capSource?.sourceGeneration||
+      (linked&&!linked.expired&&linked.expectedSource?.sourceGeneration===h.input.seq))
+    throw Error('ARCHIVE_LINK_FENCE');
+   return {controlSha:control?.sha,source:capSource,pending:port.getPending()!==null,singleWriter:true};
+  };
+  const evidence=_archiveDayEvidencePorts734_(env,cfg,date);
+  const readNonmarketCoverage=_archiveDayNonmarketCoverage734_(env,cfg,date,port,owner);
+  return _linkReviewedArchiveDayEvidence734_(env,cfg,date,review,{
+   inspect,validate:e=>_archiveDayCandidate734_(e,cfg,date,{...evidence,raw,codec,readNonmarketCoverage}),
+   commit:fn=>port.lock(fn)
+  });
+ });
+}
+
+// Common exact-date evidence intake. An archived observation is NOT a
+// historical scheduler receipt, a new financial input or a Writer permit.
+// Capture the actual acquisition time and official endpoint; never backdate
+// the observation to fit a now-expired operating calendar.
+function _prepareArchiveOriginal734_(date,record,now,codec){
+ const fail=k=>{throw Error('ARCHIVE_ORIGINAL_'+k);};
+ const day=x=>typeof x==='string'&&/^\d{4}-\d\d-\d\d$/.test(x)&&!Number.isNaN(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ if(!day(date)||[0,6].includes(new Date(date+'T00:00:00Z').getUTCDay())||
+    !Number.isSafeInteger(now)||!record||!Number.isSafeInteger(record.observedAt)||record.observedAt>now||
+    record.httpStatus!==200||record.date!==date||new Date(record.observedAt+32400000).toISOString().slice(0,10)<=date||
+    !/^[a-f0-9]{64}$/.test(record.rawSha||''))fail('SCOPE');
+ if(record.source==='NAVER_FUNDGUIDE_ST'){
+  const v=_replayArchiveKbOriginal734_(record,codec);
+  return {date,observedAt:record.observedAt,status:200,url:record.url,rawSha:v.rawSha,code:record.code,provider:v.provider,
+   classId:v.classId,source:v.source,rowsSha:v.rowsSha,originals:record.originals.map(x=>({url:x.url,httpStatus:x.httpStatus,rawSha:x.rawSha,base64:x.base64})),
+   scope:record.scope,publicationAuthorized:false};
+ }
+ if(typeof record.base64!=='string'||record.base64.length>11000000)fail('SCOPE');
+ const bytes=codec.decodeBase64(record.base64);
+ if(!bytes?.length||bytes.length>8000000||codec.hashBytes(bytes)!==record.rawSha)fail('DIGEST');
+ const common={date,observedAt:record.observedAt,status:200,url:record.url,rawSha:record.rawSha};
+ if(['F00001','F00002'].includes(record.code)){
+  const parsed=_collectIndependentNavPrimary734_({code:record.code,from:date,to:date,today:new Date(record.observedAt+32400000).toISOString().slice(0,10),closed:[]},
+   {hash:codec.hash,hashBytes:codec.hashBytes,get:u=>u===record.url?{status:200,bytes,text:codec.decodeText(bytes)}:null});
+  if(parsed.outcome!=='SOURCE_ONLY'||parsed.rows.length!==1||parsed.rows[0].date!==date||parsed.classId!==record.classId||parsed.provider!==record.provider)fail('NAV_IDENTITY');
+  return {...common,code:record.code,provider:parsed.provider,classId:parsed.classId,rowsSha:parsed.rowsSha,bytes};
+ }
+ if(record.code!=='USD'||record.provider!=='KMB_MAR_2026'||date.slice(0,4)!=='2026'||!day(record.first)||record.first>=date||
+    record.url!=='https://www.kmbco.com/kor/rate/exchange_rate_excel.do?dType=USD&sDate='+record.first+'&eDate='+date||
+    !Array.isArray(record.closed)||record.closed.some(d=>!day(d))||record.closed.includes(date)||
+    (record.historicalDateProof===undefined&&!/^[a-f0-9]{64}$/.test(record.calendarEvidenceSha||'')))fail('FX_IDENTITY');
+ const rows=_decodeKmbXls734_(bytes);
+ const target=date.replace(/-/g,'/'),matches=rows.slice(1).filter(r=>r[0]===target);
+ const dates=rows.slice(1).map(r=>String(r[0]).replace(/\//g,'-'));
+ if(matches.length!==1||dates.some(d=>!day(d)||d<record.first||d>date||record.closed.includes(d)||[0,6].includes(new Date(d+'T00:00:00Z').getUTCDay()))||
+    new Set(dates).size!==dates.length||!Number.isFinite(Number(matches[0][1]))||Number(matches[0][1])<600||Number(matches[0][1])>2500)fail('FX_DATE');
+ const historicalDateProof=record.historicalDateProof===undefined?null:
+  _archiveKmbHistoricalDateProof734_(date,record.rawSha,Number(matches[0][1]),record.historicalDateProof,now,codec.hash,codec);
+ const calendarEvidenceSha=historicalDateProof?.calendarEvidenceSha||record.calendarEvidenceSha;
+ if(historicalDateProof&&record.calendarEvidenceSha!==undefined&&record.calendarEvidenceSha!==calendarEvidenceSha)fail('FX_DATE_PROOF_CONFLICT');
+ return {...common,code:'USD',provider:record.provider,first:record.first,closed:record.closed.slice(),calendarEvidenceSha,bytes,
+  ...(historicalDateProof?{historicalDateProof}:{})};
+}
+
+// Replay the same dual-provider parser against the immutable original bytes.
+// Its first call is a replay-only unavailable marker, never a claimed HTTP
+// observation. There is no live request or scheduler receipt here.
+function _replayArchiveKbOriginal734_(record,codec){
+ const fail=()=>{throw Error('ARCHIVE_KB_REPLAY');};
+ if(!Array.isArray(record?.originals)||record.originals.length!==3)fail();
+ const decoded=record.originals.map(x=>{
+  if(typeof x?.base64!=='string'||x.base64.length>2700000)fail();
+  const bytes=codec.decodeBase64(x.base64);
+  if(!bytes?.length||bytes.length>2000000)fail();
+  return {bytes,sha:codec.hashBytes(bytes)};
+ });
+ const hashes=new Map();record.originals.forEach((x,i)=>hashes.set(x.base64,decoded[i].sha));
+ _archiveKbOriginalBinding734_(record,codec.hash,b=>hashes.get(b));
+ let cursor=0,primary=true;
+ const v=_collectIndependentNav734_({code:'F00002',today:new Date(record.observedAt+32400000).toISOString().slice(0,10),
+  from:record.date,to:record.date,closed:[]},{hash:codec.hash,hashBytes:codec.hashBytes,get(url){
+   if(primary){primary=false;return {status:403};}
+   const x=record.originals[cursor],b=decoded[cursor++];
+   if(!x||x.url!==url)fail();
+   return {status:200,bytes:b.bytes,text:codec.decodeText(b.bytes)};
+  }});
+ if(cursor!==3||v.outcome!=='SOURCE_ONLY'||v.source!==record.source||v.rawSha!==record.rawSha||
+    v.provider!==record.provider||v.classId!==record.classId||v.rows.length!==1||v.rows[0].date!==record.date)fail();
+ return v;
+}
+
+// Inspect the immutable retained closeout; matching stable components are
+// necessary but not sufficient for binding a different generation.
+function _reviewArchiveBackupLineage734_(env,cfg,date,old,current,backup,predecessor,requireCloseout=false){
+ const fail=k=>{throw Error('ARCHIVE_LINEAGE_'+k);},c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),r=old?.archiveRef;
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(env.projectId()!==cfg.projectId||old?.date!==date||!hex(r?.sha)||!hex(old.inputObjectSha)||r.name!=='portfolio-backup-'+cfg.epoch+'-'+r.sha+'.json')fail('INDEX');
+ const f=backup.read({id:r.id,name:r.name});
+ if(f?.name!==r.name||typeof f.text!=='string'||f.text.length>24000000)fail('FILE');
+ const b=JSON.parse(f.text),v=b.payload,i=v?.current?.input;
+ if(b.archiveSha!==r.sha||v?.epoch!==cfg.epoch||env.hash(c(v))!==r.sha||i?.sha!==old.inputObjectSha||!Array.isArray(v.objects))fail('HASH');
+ const hits=v.objects.filter(x=>same(x.ref,i));
+ if(hits.length!==1||typeof hits[0].text!=='string'||env.hash(hits[0].text)!==i.sha)fail('INPUT_HASH');
+ const decoded=JSON.parse(hits[0].text),oldSource=_confirmedInputManifest_(decoded.value,env.hash).source,source=_confirmedInputManifest_(current,env.hash).source;
+ if(decoded.kind!=='input'||decoded.epoch!==cfg.epoch||!same(oldSource,old.source))fail('INPUT_SOURCE');
+ if(requireCloseout&&(v.schema!==1||v.current.epoch!==cfg.epoch||v.evidence?.pending!==false||
+    decoded.seq!==oldSource.sourceGeneration||i.seq!==decoded.seq))fail('CLOSEOUT_ARCHIVE');
+ const components=Object.fromEntries(['ledger','fundUnits','referenceData'].map(k=>[k,decoded.value.inputs[k].contentSha===current.inputs[k].contentSha]));
+ const matching=Object.values(components).every(Boolean),identical=same(oldSource,source);
+ // The predecessor is produced by the existing verified joint journal
+ // reader, not by a user-supplied date or by component hash equality alone.
+ const chain=predecessor?.chain??(predecessor?[predecessor]:[]);
+ const start=chain.findIndex(step=>same(step.expectedSource,oldSource)),steps=start<0?[]:chain.slice(start);
+ const continuous=matching&&steps.length>0&&steps.length===source.sourceGeneration-oldSource.sourceGeneration&&
+  steps.every((step,i)=>step.date<date&&hex(step.publicationSha)&&hex(step.rowsSha)&&
+    step.nextSource?.sourceGeneration===step.expectedSource?.sourceGeneration+1&&
+    (i===0||(steps[i-1].date<step.date&&same(steps[i-1].nextSource,step.expectedSource))))&&
+  same(steps.at(-1).nextSource,source);
+ return {outcome:!matching?'COMPONENTS_CHANGED':identical?'EXACT_ARCHIVE_VERIFIED':continuous?'PREDECESSOR_LINEAGE_VERIFIED':'COMPONENTS_MATCH_NEEDS_PREDECESSOR',
+  date,components,oldSource,source,archiveSha:r.sha,publicationAuthorized:false};
+}
+
+// Owner-only intake, isolated from market_source_* and all publication
+// pointers. Safe to rerun after an acknowledgement loss: content-addressed
+// retained objects are checked against their original bytes. FX approval,
+// complete archive binding, publication and restore remain separate.
+function _retainReviewedArchiveOriginals734_(env,cfg,review,io){
+ const fail=k=>{throw Error('ARCHIVE_INTAKE_'+k);},c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),now=env.now();
+ if(env.projectId()!==cfg.projectId||review?.scope!=='ARCHIVE_ORIGINAL_INTAKE_ONLY_734'||review.ownerReviewed!==true||
+    !Number.isSafeInteger(review.reviewedAt)||review.reviewedAt>now||!Number.isSafeInteger(review.expiresAt)||review.expiresAt<=now||
+    !Array.isArray(review.records)||review.records.length<1||review.records.length>3||new Set(review.records.map(r=>r.code)).size!==review.records.length)fail('REVIEW');
+ const before=io.inspect();
+ if(before.pending!==false||before.singleWriter!==true||!same(before.source,review.expectedSource)||before.controlSha!==review.controlSha)fail('FENCE');
+ const prepared=review.records.map(r=>_prepareArchiveOriginal734_(review.date,r,now,io.codec));
+ const stable=()=>{if(env.now()>=review.expiresAt||!same(before,io.inspect()))fail('DRIFT');};
+ stable();
+ const retained={};
+ for(const r of prepared){
+  stable();
+  if(r.code==='USD'){
+   const ref=_issueJointCashRecord734_(env,cfg,'kmb-fx-source',{expectedSource:before.source,scope:'KMB_MAR_SOURCE_ONLY',provider:r.provider,sourceMode:'KMB_PERIOD_MAR_2026',
+    sourceUrl:r.url,target:r.date,first:r.first,closed:r.closed,calendarEvidenceSha:r.calendarEvidenceSha,
+    observedAt:new Date(r.observedAt).toISOString(),httpStatus:200,rawSha:r.rawSha,base64:io.codec.encodeBase64(r.bytes),responseBytes:r.bytes.length,
+    ...(r.historicalDateProof?{historicalDateProof:r.historicalDateProof}:{})});
+   // Pin only this immutable retained RAW as required by the historical FX
+   // verifier. No FX application permit is issued here.
+   const key='confirmed_install_'+cfg.epoch+'_backup_standalone_'+ref.sha,prior=env.get(key);
+   if(prior!==null&&!same(JSON.parse(prior),ref))fail('RAW_PIN_CONFLICT');
+   stable();
+   if(prior===null){env.set(key,JSON.stringify(ref));if(!same(JSON.parse(env.get(key)),ref))fail('RAW_PIN_READBACK');}
+   retained.USD={fxRef:ref,rawSha:r.rawSha,needsApplicationApproval:true};
+  }else if(r.source==='NAVER_FUNDGUIDE_ST'){
+   // One immutable standalone RAW container preserves all three original
+   // responses byte-for-byte; it is independently backed up as one receipt.
+   const ref=_issueJointCashRecord734_(env,cfg,'archive-kb-nav-original-734',{scope:r.scope,publicationAuthorized:false,
+    code:r.code,provider:r.provider,classId:r.classId,source:r.source,date:r.date,observedAt:r.observedAt,
+    url:r.url,rawSha:r.rawSha,originals:r.originals});
+   stable();
+   _confirmedPinStandaloneEvidence734_(env,cfg,ref);
+   retained[r.code]={ref,date:r.date,status:200,observedAt:r.observedAt,url:r.url,provider:r.provider,classId:r.classId,rawSha:r.rawSha,source:r.source};
+  }else{
+   const ref=io.raw.storePrivateRaw({provider:r.provider,scope:r.code,date:r.date,rawSha:r.rawSha},r.bytes);
+   if(io.codec.hashBytes(io.raw.readPrivateRaw(ref))!==r.rawSha)fail('NAV_READBACK');
+   retained[r.code]={ref,date:r.date,status:200,observedAt:r.observedAt,url:r.url,provider:r.provider,classId:r.classId,rawSha:r.rawSha};
+  }
+ }
+ stable();
+ return {outcome:'ARCHIVE_ORIGINALS_RETAINED',date:review.date,retained,missing:['F00001','F00002','USD'].filter(k=>!retained[k]),publicationAuthorized:false};
+}
+
+// The ordinary clock may carry forward the SAME reviewed fence/control
+// while an approved archive has advanced the input. Never generate a new
+// readiness entry, device permit or source/financial publication approval.
+// The missing route still enters the established SOURCE_ONLY collector;
+// an exact fresh publication must issue its own next-source readiness.
+// An input-only commit is not a successful financial save. It can keep the
+// already-authorized fence alive while the same exact approved save resumes.
+// Recheck the immutable consent and restore proof without minting any permit.
+function _verifiedArchiveInputOnlyRenewal734_(env,cfg,authority,controlRef,state,snapshot,now){
+ const c=_confirmedInputCanonical_,same=(a,b)=>a!=null&&b!=null&&c(a)===c(b),root='confirmed_install_'+cfg.epoch+'_';
+ try{
+  const h=state.head,r=h.archiveDay734,b=r?.binding,date=b?.date;
+  if(state.pending!==false||!b||h.epoch!==cfg.epoch||r.sha!==env.hash(c(b))||r.inputSha!==h.input.sha||
+     h.input.seq!==b.source.sourceGeneration||!same(state.source,b.source)||!same(snapshot.source,b.base)||
+     b.source.sourceGeneration!==b.base.sourceGeneration+1||
+     snapshot.rows.some(x=>x[0]>=date)||snapshot.journal.some(x=>x.dates.includes(date))||
+     snapshot.digest!==env.hash(JSON.stringify(_verifyIndependentSnapshotRows_(snapshot.rows))))return null;
+  const pins=new Map(),read=(k,kind)=>{
+   const key=root+k,raw=env.get(key);pins.set(key,raw);
+   const ref=JSON.parse(raw||'null');return {ref,value:_readJointCashRecord734_(env,cfg,ref,kind)};
+  },prefix='archive_day_'+date;
+  const controlRaw=env.get(root+'control_ref');
+  if(JSON.parse(controlRaw||'null')?.sha!==controlRef.sha||env.get(root+'joint_market734_'+date)!==null)return null;
+  const link=read(prefix,'archive-day-734'),restore=read(prefix+'_restore','archive-day-restore-734'),
+   consent=read(prefix+'_consent','archive-day-consent-734'),publish=read(prefix+'_publish','archive-day-publish-734');
+  const proof={...b,head:{generation:snapshot.generation,digest:snapshot.digest}};
+  if(link.ref.sha!==b.archiveSha||link.value.scope!=='ARCHIVE_REPLAY_ONLY'||link.value.ownerReviewed!==true||
+     link.value.date!==date||link.value.controlSha!==b.controlSha||!same(link.value.expectedSource,b.base)||
+     restore.value.scope!=='EXACT_ARCHIVE_DAY_734'||restore.value.ownerReviewed!==true||restore.value.date!==date||
+     restore.value.action!=='restore'||restore.value.readbackVerified!==true||!same(restore.value.proof,proof)||!same(restore.value.restored,proof)||
+     consent.value.scope!=='ARCHIVE_EXACT_RECOVERY_CONSENT_734'||consent.value.ownerReviewed!==true||consent.value.date!==date||
+     !same(consent.value.proof,proof)||!same(consent.value.linkRef,link.ref)||!same(consent.value.restoreRef,restore.ref)||
+     consent.value.backupSha!==restore.value.archiveRef?.sha||typeof consent.value.approvalReceipt!=='string'||!consent.value.approvalReceipt||
+     !Number.isSafeInteger(consent.value.reviewedAt)||consent.value.reviewedAt>now||
+     !Number.isSafeInteger(consent.value.expiresAt)||consent.value.expiresAt<=now||
+     publish.value.scope!=='EXACT_ARCHIVE_DAY_734'||publish.value.ownerReviewed!==true||publish.value.action!=='publish'||
+     publish.value.date!==date||!same(publish.value.proof,proof)||!same(publish.value.consentRef,consent.ref)||
+     publish.value.archiveSha!==consent.value.backupSha||!Number.isSafeInteger(publish.value.reviewedAt)||
+     publish.value.reviewedAt<consent.value.reviewedAt||publish.value.reviewedAt>now||
+     !Number.isSafeInteger(publish.value.expiresAt)||publish.value.expiresAt>consent.value.expiresAt)return null;
+  const prior=_archiveDayEvidencePorts734_(env,cfg,date).readBase(b.base,link.value.inputRefs?.[b.base.manifestSha]);
+  if(!same(_confirmedInputManifest_(prior,env.hash).source,b.base)||!same(authority.inspect(),state)||
+     env.get(root+'control_ref')!==controlRaw||[...pins].some(([k,v])=>env.get(k)!==v))return null;
+  return {date,prior,source:b.base};
+ }catch(_){return null;}
+}
+
+function _ownerCheckArchiveRenewalReadiness734_(env,cfg,authority,controlRef,catalog,source,now){
+ const same=(a,b)=>a!=null&&b!=null&&_confirmedInputCanonical_(a)===_confirmedInputCanonical_(b);
+ const original=()=>_ownerCheckCurrentReadiness734_(catalog,source,cfg,now);
+ try{return original();}catch(err){
+  if(err?.message!=='OWNER_REFRESH_CURRENT_READINESS'||!Array.isArray(catalog?.entries)||
+     catalog.entries.some(e=>same(e.source,source)))throw err;
+ }
+ const state=authority.inspect();
+ if(state.pending!==false||!same(state.source,source))throw Error('OWNER_REFRESH_CURRENT_READINESS');
+ const cap=authority.io.lock(()=>({prior:authority.io.readCommittedInputs(),snapshot:authority.io.readState()}));
+ const date=new Date(now+32400000).toISOString().slice(0,10),dates=[...new Set(cap.snapshot.rows.map(r=>r[0]))].sort();
+ const partial=!same(cap.snapshot.source,source)?_verifiedArchiveInputOnlyRenewal734_(env,cfg,authority,controlRef,state,cap.snapshot,now):null;
+ if(!same(cap.snapshot.source,source)&&!partial)throw Error('OWNER_REFRESH_CURRENT_READINESS');
+ const base=partial?.source??source;
+ const lineage=_verifiedAtomicArchiveLineage734_(env,cfg,authority,controlRef,{prior:partial?.prior??cap.prior,dates},partial?.date??date);
+ if(!partial&&(!lineage||!same(lineage.nextSource,source)))throw Error('OWNER_REFRESH_CURRENT_READINESS');
+ if(lineage&&!same(lineage.nextSource,base))throw Error('OWNER_REFRESH_CURRENT_READINESS');
+ // Require the exact previously reviewed readiness catalog somewhere at
+ // the start of the verified chain; no missing or malformed route accepted.
+ const candidates=[base,...(lineage?.chain??[]).map(step=>step.expectedSource)];
+ let prior=null;
+ for(const candidate of candidates){
+  if(!catalog.entries.some(e=>same(e.source,candidate)))continue;
+  prior=_ownerCheckCurrentReadiness734_(catalog,candidate,cfg,now);
+  break;
+ }
+ if(!prior||!same(authority.inspect(),state))throw Error('OWNER_REFRESH_CURRENT_READINESS');
+ return {currentCount:0,deviceCount:0,usableCount:0,sourceOnly:true,verifiedArchiveLineage:true,inputOnly:!!partial};
+}

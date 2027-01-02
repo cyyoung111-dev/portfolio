@@ -1,0 +1,636 @@
+// C45 unified candidate, inactive. Reuses C4 immutable storage / rawPack /
+ // packed financial runtime. No GAS trigger, new OAuth permission or live Writer.
+// Shared plan commitment and normal publication hold state. Keep old
+// no-hold plan identities unchanged; hold evidence is a distinct commitment,
+// never a no-position proof or an invented source receipt.
+function _c45PlanIdentity734_(p,h){
+ const body=[p.date,p.generation,p.previousPlanSha??null,p.inputStamp,p.specs,p.financeVersion,p.noDemandProof??null,p.reuseKeys??[]];
+ if(p.publicationHolds?.length)body.push(p.publicationHolds);
+ return h(body);
+}
+function _c45PublicationHolds734_(p){
+ const hs=p.publicationHolds??[],valid=Array.isArray(hs)&&hs.length<=128&&
+  hs.every(x=>x&&Object.keys(x).sort().join(',')==='asset,state'&&typeof x.asset==='string'&&x.asset&&
+   ['CLOSED','UNVERIFIED','CALENDAR_HELD','NO_CONTRACT','CONTRACT_HELD','CORRECTION_HELD','RETAINED_UNVERIFIED'].includes(x.state))&&
+  new Set(hs.map(x=>x.asset)).size===hs.length&&hs.every(x=>!p.specs.some(s=>s.asset===x.asset));
+ return valid&&(!hs.length||!p.noDemandProof);
+}
+function _makeC45Unified734_(io,cfg,runtime){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b),day=_makeConfirmedCanonicalDayValidator_(),
+  hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),num=x=>Number.isSafeInteger(x)&&x>=0,
+  ok=(x,k)=>{if(!x)throw Error('C45_'+k)},max=Number.MAX_SAFE_INTEGER;
+ const methods=['hash','bytes','now','verifyScope','readGate','verifySeed','readPointer','casPointer','ensureLocal','readLocal',
+  'verifyPlan','verifyQuery','queryBatch','verifyObservation','readAttempt','saveAttempt','verifyAttempt','verifyAbsence',
+  'routeState','noteRoute','verifyRouteRecovery','dueDates','financeFrontier','financeWork','verifyFinanceWork','finishFinance','verifyRaw','findVerifiedMember','verifyMember'];
+ ok(cfg?.scope==='C45_ISOLATED734'&&/^candidate_[A-Za-z0-9_-]{12,60}$/.test(cfg.epoch)&&methods.every(k=>typeof io[k]==='function')&&
+  runtime&&typeof runtime.apply==='function'&&typeof runtime.backupStep==='function','PORT');
+ const codec=_makeC4RawPack734_(io,{epoch:cfg.epoch,maxBytes:cfg.maxBytes??2000000});
+ const integrated=cfg.integration==='C46';
+ if(integrated)ok(['dailyProjection','verifyDailyProjection','rawBackup','backupDates','verifyRawBackup','saveCaptureIntent','recoverCapture'].every(k=>typeof io[k]==='function'),'C46_PORT');
+ const refOk=r=>r?.kind==='sourceReceipt'&&hex(r.sha)&&typeof r.id==='string';
+ function check(g,op,ctx){return io.verifyScope(g,{epoch:cfg.epoch,scope:cfg.scope,op,context:ctx},io.now())===true}
+ function put(kind,body,g,op,context){
+  ok(check(g,op,context),'AUTHORITY');
+  const text=c({epoch:cfg.epoch,kind,body}),q={kind,sha:io.hash(text)};
+  ok(io.bytes(text)<=2000000,'PAGE_SIZE');
+  const v=io.ensureLocal(q,text);
+  ok(v?.verified===true&&v.text===text&&v.ref?.kind===kind&&v.ref.sha===q.sha&&typeof v.ref.id==='string','READBACK');
+  return v.ref;
+ }
+ function page(r){
+  ok(refOk(r),'REF');const t=io.readLocal(r);ok(typeof t==='string'&&io.hash(t)===r.sha,'HASH');
+  const x=JSON.parse(t);ok(c(x)===t&&x.epoch===cfg.epoch&&x.kind==='sourceReceipt'&&x.body?.schema==='C45_DAY_V1','PAGE');
+  return x.body;
+ }
+ function key(s){return h([s.asset,s.source,s.sourceDate,s.classId??null,s.contractSha,s.calendarSha])}
+ function route(s){return h([s.source,s.route,s.contractSha,s.authorityGeneration])}
+ function identity(p){return _c45PlanIdentity734_(p,h)}
+ function validPlan(p){
+  return p&&day(p.date)&&hex(p.inputStamp)&&hex(p.financeVersion)&&num(p.generation)&&p.generation>0&&
+   Array.isArray(p.specs)&&p.specs.length<=128&&new Set(p.specs.map(key)).size===p.specs.length&&
+   p.specs.every(s=>s.date===p.date&&day(s.sourceDate)&&typeof s.asset==='string'&&s.asset&&typeof s.source==='string'&&
+    typeof s.route==='string'&&s.route&&typeof s.classId==='string'&&s.classId&&hex(s.contractSha)&&hex(s.calendarSha)&&hex(s.authorityGeneration)&&
+    ['OPEN','CARRY'].includes(s.session)&&(s.session==='CARRY'?s.sourceDate<=p.date&&!!s.carry:
+     s.sourceDate===p.date&&num(s.firstDue)&&s.firstDue>=Date.parse(p.date+'T00:00:00+09:00')&&num(s.earliestObservation??s.firstDue)&&(s.earliestObservation??s.firstDue)>=Date.parse(p.date+'T00:00:00+09:00')&&(s.earliestObservation??s.firstDue)<=s.firstDue&&num(s.retryMs)&&s.retryMs>0&&num(s.costMs)&&s.costMs>0))&&
+   (p.reuseKeys===undefined||(Array.isArray(p.reuseKeys)&&new Set(p.reuseKeys).size===p.reuseKeys.length&&p.reuseKeys.every(k=>p.specs.some(s=>key(s)===k))))&&
+   (p.specs.length>0||hex(p.noDemandProof)||integrated&&p.publicationHolds?.length>0)&&
+   (integrated?_c45PublicationHolds734_(p):!p.publicationHolds?.length)&&p.planSha===identity(p);
+ }
+ function get(date){const p=io.readPointer(date);return p?{pointer:p,body:page(p)}:null}
+ function dueOf(b){
+  if(b.items.every(i=>i.state==='VERIFIED')){
+   if(b.publicationHolds?.length)return max;
+   const financial=b.finance?.status==='VERIFIED'?max:b.finance?.nextDue??0;
+   return integrated&&b.valuation?.status!=='VERIFIED'?Math.min(financial,b.valuation?.nextDue??0):financial;
+  }
+  if(b.finance?.status==='VERIFIED')return max;
+  let next=max;const routes=new Map();
+  for(const i of b.items){
+   if(i.state==='VERIFIED'||i.state==='BLOCKED')continue;
+   const k=route(i.spec);if(!routes.has(k))routes.set(k,io.routeState(k));const hold=routes.get(k);
+   // Existing attempt reconciliation does not depend on direct transport health.
+   const t=i.attempt?i.nextDue:Math.max(i.nextDue,hold?.until??0);
+   next=Math.min(next,t);
+  }return next;
+ }
+ function save(before,b,g,op,ctx){
+  if(!check(g,op,ctx))return {status:'BLOCKED'};
+  let body={...b,nextDue:dueOf(b)};
+  if(integrated){
+   // Keep raw obligations across plan revisions. The DAY pointer is the
+   // authoritative inventory; no duplicate mutable backup list.
+   const jobs=new Map((b.rawJobs??[]).map(j=>[j.ref.sha,j]));
+   for(const i of b.items)if(i.state==='VERIFIED'&&i.spec.session==='OPEN'&&i.proof?.kind==='rawReceiptSet'&&!jobs.has(i.proof.sha))
+    jobs.set(i.proof.sha,{ref:i.proof,status:'READY',nextDue:0});
+   body={...body,rawJobs:[...jobs.values()].sort((a,b)=>a.ref.sha.localeCompare(b.ref.sha))};
+  }
+  const next=put('sourceReceipt',body,g,op,ctx);
+  if(!check(g,op,ctx))return {status:'BLOCKED'};
+  let accepted=false;try{accepted=io.casPointer(body.date,before,next,body.nextDue,g,op,ctx)===true}catch(_){}
+  const actual=io.readPointer(body.date);
+  if(same(actual,next))return {status:accepted?'COMMITTED':'READ_BACK',body,ref:next};
+  return {status:'RECONCILE'};
+ }
+ function register(g,p){
+  ok(validPlan(p),'PLAN');const prior=get(p.date),ctx={date:p.date,planSha:p.planSha,generation:p.generation};
+  if(!check(g,'PLAN',ctx))return {status:'BLOCKED'};
+  ok(io.verifyPlan(p,prior?.body??null,g)===true,'DEMAND_PROOF');
+  if(prior?.body.planSha===p.planSha&&prior.body.generation===p.generation)return {status:'NO_CHANGE'};
+  if(prior){
+   ok(p.generation>prior.body.generation&&p.previousPlanSha===prior.body.planSha,'GENERATION');
+   if(prior.body.items.some(i=>i.attempt&&i.state!=='BLOCKED'))return {status:'RECONCILE'};
+  }
+  const items=p.specs.map(s=>{
+   const k=key(s),old=prior?.body.items.find(i=>i.key===k);
+   if(s.session==='CARRY')return {key:k,spec:s,state:'VERIFIED',nextDue:max,seq:old?.seq??0,proof:s.carry};
+   if(old?.state==='VERIFIED'&&io.verifyPlan(p,prior.body,g,{reuseKey:k,receipt:old.proof})===true&&p.reuseKeys?.includes(k))
+    return {...old,spec:s};
+   return {key:k,spec:s,state:'READY',nextDue:s.firstDue,seq:old?.seq??0};
+  });
+  return save(prior?.pointer??null,{schema:'C45_DAY_V1',previous:prior?.pointer??null,date:p.date,planSha:p.planSha,generation:p.generation,inputStamp:p.inputStamp,
+   financeVersion:p.financeVersion,noDemandProof:p.noDemandProof??null,items,
+   ...(p.publicationHolds?.length?{publicationHolds:p.publicationHolds}:{}),
+   finance:p.publicationHolds?.length?{status:'WAIT_UNTIL',nextDue:max,reason:'PUBLICATION_HELD'}:{status:'READY',nextDue:0},
+   ...(integrated?{rawJobs:prior?.body.rawJobs??[],valuation:{status:p.publicationHolds?.length?'WAIT_UNTIL':'READY',nextDue:p.publicationHolds?.length?max:0,...(prior?.body.valuation?.ref||prior?.body.valuation?.priorRef?{priorRef:prior.body.valuation.ref??prior.body.valuation.priorRef}:{})}}:{})},g,'PLAN',ctx);
+ }
+ function normalize(v){
+  if(v?.status===401||v?.status===403||v?.state==='BLOCKED'||v?.reason==='ROUTE_CONTRACT_HELD')return 'BLOCKED';
+  if(!v||v.state==='UNCERTAIN')return 'RECONCILE';
+  if(v.reason==='SCOPE_OR_BUDGET'||v.state==='DEFERRED')return 'WAIT_UNTIL';
+  if(v.state==='VERIFIED'||v.status===200)return 'VERIFIED';
+  if(v?.state==='UNPUBLISHED'||v?.state==='WAIT'||v?.status===429||v?.status>=500)return 'WAIT_UNTIL';
+  return 'BLOCKED';
+ }
+ function routeHold(s,v,g,ctx){
+  const status=normalize(v);if(!(v?.scope==='ITEM'&&v?.state==='UNPUBLISHED'&&v?.verified===true)&&v?.reason!=='SCOPE_OR_BUDGET'&&v?.state!=='DEFERRED'&&(v?.scope==='ROUTE'||v?.status===401||v?.status===403||v?.status===429||v?.status>=500||v?.reason==='ROUTE_CONTRACT_HELD')){
+   const until=status==='BLOCKED'?max:Math.max(io.now()+s.retryMs,num(v.retryAfter)?v.retryAfter:0);
+   ok(io.noteRoute(route(s),{state:status,until,authorityGeneration:s.authorityGeneration},g,ctx)===true,'ROUTE_SAVE');
+   return true;
+  }return false;
+ }
+ function reconcile(i,g,ctx,sameCapture=false,receiptHint=null){
+  const found=io.readAttempt(i.attempt.id,g,ctx,{sameInvocationVerified:sameCapture});
+  if(found?.status==='FOUND'||integrated&&found?.status==='CAPTURE'){
+   let v;try{
+    v=found.status==='CAPTURE'?io.recoverCapture(found,i.attempt,i.spec,g,ctx,receiptHint):io.verifyAttempt(found,i.attempt,i.spec,g,ctx);
+   }catch(_){return {...i,state:'RECONCILE',nextDue:io.now()+Math.max(i.spec.retryMs,60000)}}
+   if(v?.status==='INCOMPLETE'&&v.absenceVerified===true&&io.now()>=i.attempt.expires)
+    return {...i,state:'WAIT_UNTIL',nextDue:io.now()+i.spec.retryMs,attempt:null};
+   if(v?.status==='UNKNOWN')return {...i,state:'RECONCILE',nextDue:io.now()+Math.max(i.spec.retryMs,60000)};
+   if(v?.verified===true&&v.attemptId===i.attempt.id&&v.key===i.key&&v.sourceDate===i.spec.sourceDate&&
+    v.planGeneration===ctx.generation&&v.receipt?.kind==='rawReceiptSet'&&hex(v.receipt.sha)){
+    let text;try{text=io.readLocal(v.receipt)}catch(_){return {...i,state:'RECONCILE',nextDue:io.now()+Math.max(i.spec.retryMs,60000)}}
+    if(typeof text!=='string')return {...i,state:'RECONCILE',nextDue:io.now()+Math.max(i.spec.retryMs,60000)};
+    if(io.hash(text)===v.receipt.sha){let e;try{e=JSON.parse(text)}catch(_){return {...i,state:'BLOCKED',nextDue:max,reason:'EVIDENCE_INVALID'}}const q=e?.body;
+     const o=q?.receipts?.[0];
+     if(e&&c(e)===text&&e.epoch===cfg.epoch&&e.kind==='rawReceiptSet'&&q?.schema==='C45_RECEIPT_SET_V1'&&q.receipts.length===1&&o?.attemptId===i.attempt.id&&o.key===i.key&&o.planGeneration===ctx.generation&&o.sourceDate===i.spec.sourceDate&&q.manifestSha===h(q.manifest)&&q.manifest?.bindings?.length===1&&q.manifest.bindings[0].record.receiptSha===h(o))
+      return {...i,state:'VERIFIED',nextDue:max,proof:v.receipt,attempt:null};}
+   }
+   return {...i,state:'BLOCKED',nextDue:max,reason:'EVIDENCE_INVALID'}; // immutable attempt retained
+  }
+  if(io.now()>=i.attempt.expires&&io.verifyAbsence(i.attempt,i.spec,found,g,ctx)===true)
+   return {...i,state:'WAIT_UNTIL',nextDue:io.now()+i.spec.retryMs,attempt:null};
+  return {...i,state:'RECONCILE',nextDue:Math.min(max,io.now()+Math.max(i.spec.retryMs,60000))};
+ }
+ function capture(i,response,g,ctx){
+  const v=io.verifyObservation(i.spec,response,i.attempt,g,ctx);
+  if(v?.verified!==true||v.sourceDate!==i.spec.sourceDate||v.key!==i.key||!num(v.observedAt)||
+    v.observedAt>i.attempt.expires||v.observedAt<(i.spec.earliestObservation??i.spec.firstDue))return {...i,state:'BLOCKED',nextDue:max,reason:'EVIDENCE_INVALID'};
+  const observation={...(v.receipt??{}),key:i.key,source:i.spec.source,asset:i.spec.asset,sourceDate:i.spec.sourceDate,date:ctx.date,
+   rawSha:v.rawSha,contractSha:i.spec.contractSha,calendarSha:i.spec.calendarSha,observedAt:v.observedAt,attemptId:i.attempt.id,planGeneration:ctx.generation};
+  const receiptSha=h(observation);
+  const records=[{provider:i.spec.source,asset:i.spec.asset,sourceDate:i.spec.sourceDate,effectiveDate:ctx.date,
+   receiptSha,rawSha:v.rawSha,encoding:v.encoding,text:v.text}];
+  const pack=codec.plan(records);
+  if(integrated){
+   // Write the one deterministic attempt locator BEFORE writing any raw
+   // content. It contains only exact receipt/manifest and content addresses.
+   // If a later write/ack is interrupted, these are sufficient to find
+   // existing physical RAW and reconstruct the exact receipt.
+   const intent={key:i.key,sourceDate:i.spec.sourceDate,planGeneration:ctx.generation,observation,
+    manifest:pack.manifest,manifestSha:pack.manifestSha,refs:pack.refs.map(r=>({kind:r.kind,sha:r.sha}))};
+   let z;try{z=io.saveCaptureIntent(i.attempt.id,intent,g,ctx)}catch(_){}
+   if(z?.status==='BLOCKED')return {...i,state:'BLOCKED',nextDue:max,reason:'EVIDENCE_INVALID'};
+   if(z!==true)return {...i,state:'RECONCILE',nextDue:io.now()+Math.max(i.spec.retryMs,60000)};
+  }
+  const packs=pack.packs.map(p=>put('rawPack',p.envelope.body,g,'SOURCE',ctx));
+  const map=new Map(packs.map(r=>[r.sha,r]));
+  for(const r of pack.refs)if(!map.has(r.sha)){
+   const existing=io.resolveRawRef?.(r,g,ctx);ok(existing?.kind==='rawPack'&&existing.sha===r.sha&&typeof existing.id==='string','RAW_REF');map.set(r.sha,existing);
+  }
+  const physical=pack.refs.map(r=>map.get(r.sha)),reader=codec.memberReader(r=>JSON.parse(io.readLocal(map.get(r.sha))));
+  if(!integrated)for(const m of pack.manifest.bindings)ok(reader(m.member).text===v.text,'RAW_READBACK');
+  const receipt=put('rawReceiptSet',{schema:'C45_RECEIPT_SET_V1',packs:physical,receipts:[observation],manifest:pack.manifest,manifestSha:pack.manifestSha},g,'SOURCE',ctx);
+  // Attempt locator is durable before the next outbound request. Lost ACK
+  // is reconciled by the exact attempt, not by a new provider request.
+  if(integrated)return reconcile(i,g,ctx,true,receipt);
+  let saved=false;try{saved=io.saveAttempt(i.attempt.id,{receipt,planGeneration:ctx.generation,key:i.key,sourceDate:i.spec.sourceDate},g,ctx)===true}catch(_){}
+  return reconcile(i,g,ctx,saved);
+ }
+ function step(g,date,deadline){
+  let x=get(date);if(!x)return {status:'NO_CHANGE'};
+  let b=x.body,ctx={date,planSha:b.planSha,generation:b.generation};if(!check(g,'SOURCE',ctx))return {status:'BLOCKED'};
+  const n=io.now(),end=Math.min(deadline.hardEnd,deadline.leaseUntil,deadline.claimUntil)-deadline.saveReserveMs;
+  ok(num(deadline.hardEnd)&&num(deadline.leaseUntil)&&num(deadline.claimUntil)&&num(end)&&num(deadline.saveReserveMs)&&deadline.saveReserveMs>=10000,'BUDGET');
+  // One group checkpoint; no source request while a prior exact attempt is uncertain.
+  const prior=b.items.filter(i=>i.attempt&&i.state!=='BLOCKED'&&i.nextDue<=n);
+  if(prior.length){
+   const changed=new Map(prior.slice(0,32).map(i=>[i.key,reconcile(i,g,ctx)]));
+   return save(x.pointer,{...b,items:b.items.map(i=>changed.get(i.key)??i)},g,'SOURCE',ctx);
+  }
+  const cache=new Map(),until=s=>{const k=route(s);if(!cache.has(k))cache.set(k,io.routeState(k));return cache.get(k)?.until??0};
+  const eligible=b.items.filter(i=>!i.attempt&&['READY','WAIT_UNTIL'].includes(i.state)&&i.nextDue<=n&&until(i.spec)<=n);
+  const first=eligible.find(i=>n+i.spec.costMs<end);
+  if(!first)return {status:'WAIT_UNTIL'};
+  let left=end-n,group=[];
+  for(const i of eligible.filter(i=>route(i.spec)===route(first.spec))){
+   if(i.spec.costMs>left||group.length>=32)continue;
+   if(io.verifyQuery(i.spec,g,ctx)!==true){routeHold(i.spec,{state:'BLOCKED',scope:'ROUTE'},g,ctx);return {status:'BLOCKED',routeHeld:true};}
+   left-=i.spec.costMs;group.push({...i,seq:i.seq+1,state:'RECONCILE',nextDue:end,
+    attempt:{id:h([cfg.epoch,i.key,b.generation,i.seq+1]),expires:end,seq:i.seq+1,
+     ...(integrated&&deadline.runToken?{runToken:deadline.runToken,outerClaim:deadline.outerClaim}:{})}});
+  }
+  if(!group.length)return {status:'WAIT_UNTIL'};
+  const claimed=new Map(group.map(i=>[i.key,i]));
+  const started=save(x.pointer,{...b,items:b.items.map(i=>claimed.get(i.key)??i)},g,'SOURCE',ctx);
+  if(started.status!=='COMMITTED')return started; // unknown ACK may only reconcile
+  const outcomes=new Map(),requested=new Set();let stop=false;
+  // The verified port may share one authenticated source session; one exact
+  // response at a time, durable capture before the next request.
+  const batchContext=integrated?{...ctx,claimedDay:started.ref,attemptsSha:h(group.map(i=>[i.key,i.attempt.id]).sort())}:ctx;
+  try{io.queryBatch(group.map(i=>i.spec),g,batchContext,end,(s,request)=>{
+   const i=group.find(v=>v.key===key(s));ok(i&&!outcomes.has(i.key),'BATCH_KEY');
+   if(stop||!check(g,'SOURCE',ctx)||io.now()+i.spec.costMs>=end)return;
+   requested.add(i.key);let response;try{response=request(i.attempt,end)}catch(_){outcomes.set(i.key,{...i,state:'RECONCILE',nextDue:io.now()+60000});stop=true;return;}
+   const type=normalize(response);
+   if(type==='VERIFIED'){
+    try{outcomes.set(i.key,capture(i,response,g,ctx))}catch(_){outcomes.set(i.key,{...i,state:'RECONCILE',nextDue:io.now()+60000});stop=true;}
+   }else if(type==='RECONCILE'){outcomes.set(i.key,{...i,nextDue:io.now()+60000});stop=true;}
+   else{
+    const shared=routeHold(i.spec,response,g,ctx);
+    outcomes.set(i.key,{...i,state:shared?'WAIT_UNTIL':type,nextDue:type==='BLOCKED'?(shared?i.spec.firstDue:max):Math.max(io.now()+i.spec.retryMs,num(response.retryAfter)?response.retryAfter:0),attempt:null});
+    if(shared)stop=true;
+   }
+  })}catch(_){}
+  // The adapter permits network only inside request(); unstarted items
+  // can be released after this live group returns. A crash before this CAS
+  // leaves durable claims for exact reconciliation, not blind retries.
+  for(const i of group)if(!requested.has(i.key))outcomes.set(i.key,{...i,state:'READY',nextDue:i.spec.firstDue,attempt:null});
+  x=get(date);if(!x||x.body.planSha!==ctx.planSha||x.body.generation!==ctx.generation)return {status:'RECONCILE'};
+  const next=x.body.items.map(i=>{const y=outcomes.get(i.key);return y&&i.attempt?.id===group.find(v=>v.key===i.key)?.attempt.id?y:i});
+  return save(x.pointer,{...x.body,items:next},g,'SOURCE',ctx);
+ }
+ function finance(g,date,control={}){
+  const x=get(date);if(!x)return {status:'WAIT_UNTIL'};
+  const b=x.body,ctx={date,planSha:b.planSha,generation:b.generation,...(control.inputStamp?{currentInputStamp:control.inputStamp}:{})};
+  if(!check(g,'FINANCE',ctx))return {status:'BLOCKED'};
+  if(b.finance?.status==='VERIFIED')return {status:'NO_CHANGE'};
+  if(b.publicationHolds?.length)return {status:'WAIT_UNTIL',reason:'PUBLICATION_HELD'};
+  if(b.items.some(i=>i.state!=='VERIFIED')||io.financeFrontier()!==date)return {status:'WAIT_UNTIL'};
+  if(integrated&&b.finance?.nextDue>io.now()&&b.finance?.inputStamp===(control.inputStamp??b.inputStamp))return {status:'WAIT_UNTIL'};
+  function waiting(reason){
+   if(!integrated)return {status:'WAIT_UNTIL',reason};
+   const z=save(x.pointer,{...b,finance:{status:'WAIT_UNTIL',nextDue:io.now()+(cfg.financeRetryMs??900000),inputStamp:control.inputStamp??b.inputStamp,reason}},g,'FINANCE',ctx);
+   return ['COMMITTED','READ_BACK'].includes(z.status)?{status:'WAIT_UNTIL',reason}:z;
+  }
+  if(control.inputStamp&&control.inputStamp!==b.inputStamp&&
+    (typeof io.verifyInputContinuity!=='function'||io.verifyInputContinuity(b,control.inputStamp,g,ctx)!==true))return waiting('INPUT_CONTINUITY');
+  const w=io.financeWork(b,g,ctx);
+  if(!w||io.verifyFinanceWork(w,b,g,ctx)!==true)return waiting('FINANCE_PREREQUISITE');
+  const result=runtime.apply(w,control.sameRun===true);
+  if(!['COMMITTED','RECONCILED','NO_CHANGE'].includes(result?.status))return integrated&&['WAIT','SEAL_REQUIRED','REPLAY_REQUIRED','COMMIT_HELD'].includes(result?.status)?waiting(result.status):result;
+  // Actual head/readback and exact proof binding must be verified by port;
+  // repeated runtime.apply of the same work is an existing C4 no-op.
+  if(result.head?.kind!=='monthCommit'||!hex(result.head.sha)||io.finishFinance(result,w,b,g,ctx)!==true)return {status:'RECONCILE'};
+  return save(x.pointer,{...b,finance:{status:'VERIFIED',workSha:w.workSha,head:result.head}},g,'FINANCE',ctx);
+ }
+ // Exact current-date valuation is separate from chronological settlement.
+ function valueDate(g,date,control={}){
+  if(!integrated)return {status:'WAIT_UNTIL'};
+  const x=get(date);if(!x)return {status:'WAIT_UNTIL'};
+  const b=x.body,ctx={date,planSha:b.planSha,generation:b.generation,currentInputStamp:control.inputStamp??b.inputStamp};
+  if(!check(g,'VALUATION',ctx))return {status:'BLOCKED'};
+  if(b.valuation?.status==='VERIFIED')return {status:'NO_CHANGE'};
+  if(b.publicationHolds?.length)return {status:'WAIT_UNTIL',reason:'PUBLICATION_HELD'};
+  if(b.items.some(i=>i.state!=='VERIFIED'))return {status:'WAIT_UNTIL'};
+  if(b.valuation?.nextDue>io.now()&&b.valuation?.inputStamp===ctx.currentInputStamp)return {status:'WAIT_UNTIL'};
+  let v=null;
+  if(ctx.currentInputStamp===b.inputStamp||io.verifyInputContinuity?.(b,ctx.currentInputStamp,g,ctx)===true)
+   v=io.dailyProjection(b,g,ctx);
+  if(!v||io.verifyDailyProjection(v,b,g,ctx)!==true){
+   const z=save(x.pointer,{...b,valuation:{...b.valuation,status:'WAIT_UNTIL',nextDue:io.now()+(cfg.financeRetryMs??900000),inputStamp:ctx.currentInputStamp}},g,'VALUATION',ctx);
+   return ['COMMITTED','READ_BACK'].includes(z.status)?{status:'WAIT_UNTIL'}:z;
+  }
+  ok(v.body?.date===date&&v.body?.scope==='C46_DAILY_CANDIDATE'&&v.body.planSha===b.planSha,'VALUATION_PROOF');
+  const ref=put('display',v.body,g,'VALUATION',ctx);
+  return save(x.pointer,{...b,valuation:{status:'VERIFIED',ref,workSha:v.workSha,inputStamp:ctx.currentInputStamp}},g,'VALUATION',ctx);
+ }
+ function rawBackupStep(g,deadline,dates=null){
+  if(!integrated)return {status:'IDLE'};
+  const limit=Math.min(16,deadline.backupLimit??8),end=Math.min(deadline.hardEnd,deadline.claimUntil,deadline.leaseUntil)-deadline.saveReserveMs;
+  if(io.now()>=end)return {status:'WAIT_UNTIL',copied:0,attempted:0};
+  let copied=0,attempted=0;
+  for(const date of (dates??io.backupDates(g,limit)).slice(0,limit)){
+   if(attempted>=limit||io.now()>=end)break;
+   let x=get(date);if(!x)continue;
+   const b=x.body,ctx={date,planSha:b.planSha,generation:b.generation};
+   if(!check(g,'BACKUP',ctx))return {status:'BLOCKED',copied,attempted};
+   const jobs=(b.rawJobs??[]).filter(j=>j.status!=='VERIFIED'&&j.nextDue<=io.now()).slice(0,limit-attempted);
+   if(!jobs.length)continue;
+   const out=new Map();
+   for(const j of jobs){
+    if(attempted>=limit||io.now()+(cfg.backupStepCostMs??10000)>end||!check(g,'BACKUP',ctx))break;
+    attempted++;
+    let v;try{v=io.rawBackup(j.ref,g,ctx,end,j.progress)}catch(e){
+     // Immutable evidence mismatch must not become a repeated external
+     // query, but a transient service failure remains bounded retry.
+     const corrupt=/C46_RAW_BACKUP_(RECEIPT_HASH|RECEIPT|PACK_REF|BINDING|PACK_HASH|LOCAL_HASH)|C4_RAW_(PACK_HASH|RAW_RESTORE|FRAGMENT|MEMBER)/.test(String(e));
+     if(corrupt){out.set(j.ref.sha,{...j,status:'BLOCKED',nextDue:max,reason:'EVIDENCE_INVALID'});continue;}
+    }
+    if(v?.verified===true&&io.verifyRawBackup(v,j.ref,g,ctx)===true){out.set(j.ref.sha,{...j,status:'VERIFIED',proof:v.proof});copied++;}
+    else out.set(j.ref.sha,{...j,status:'WAIT_UNTIL',nextDue:io.now()+(cfg.backupRetryMs??900000),...(v?.progress?{progress:v.progress}:{})});
+   }
+   if(out.size){
+    const z=save(x.pointer,{...b,rawJobs:b.rawJobs.map(j=>out.get(j.ref.sha)??j)},g,'BACKUP',ctx);
+    if(!['COMMITTED','READ_BACK'].includes(z.status))return {status:'RECONCILE',copied,attempted};
+   }
+  }
+  return {status:copied?'BACKED_UP':attempted?'RESUME':'IDLE',copied,attempted};
+ }
+ function run(g,event,deadline){
+  if(!check(g,event?.role==='BACKUP'?'BACKUP':'DISPATCH',{}))return {status:'BLOCKED'};
+  if(event?.role==='BACKUP'){
+   if(!integrated)return runtime.backupStep(Math.min(16,deadline.backupLimit??8));
+   // One shared admission envelope for independent backup work. Bound actual
+   // attempts, not successes, and retain time for the other lane and final ACK.
+   const end=Math.min(deadline.hardEnd,deadline.claimUntil,deadline.leaseUntil),stop=end-deadline.saveReserveMs;
+   const total=Math.min(16,deadline.backupLimit??8),cost=cfg.backupStepCostMs??10000;
+   ok(num(total)&&total>=2&&num(cost)&&cost>0,'BACKUP_BUDGET');
+   const configured=typeof io.preserveLegacy==='function',hasLegacy=configured&&(!io.legacyDue||io.legacyDue());
+   let rawDates=[],rawFailure=false;
+   try{rawDates=io.backupDates(g,total)}catch(_){rawFailure=true}
+   const hasRaw=rawDates.length>0,available=Math.max(0,stop-io.now());
+   const cutoff=hasRaw||hasLegacy?io.now()+Math.floor(available/2):stop;
+   const moneyLimit=hasRaw||hasLegacy?Math.max(1,Math.floor(total/2)):total;
+   const allow=()=>io.now()+cost<=cutoff;
+   // Packed backup observes the same admission guard at every bounded phase.
+   // A long remote call can overrun, but cannot start a second phase afterward.
+   let financial={status:'RESUME',reason:'TIME_BUDGET'};
+   if(allow())try{financial=runtime.backupStep(moneyLimit,true,{allow,end:cutoff});}catch(e){
+    // A failed independent lane cannot claim closure or consume another lane's evidence.
+    financial={status:'HELD',reason:/^[A-Z0-9_]{1,100}$/.test(e?.message??'')?e.message:'BACKUP_PHASE_FAILED'};
+   }
+   const spare=financial.status==='IDLE'?total:total-moneyLimit;
+   const reserve=hasLegacy&&(!hasRaw||spare>1)?1:0;
+   const remaining=hasRaw?spare-reserve:0;
+   let raw;try{raw=remaining>0&&io.now()+cost<=stop?rawBackupStep(g,{...deadline,backupLimit:remaining},rawDates):{status:hasRaw?'WAIT_UNTIL':'IDLE',copied:0,attempted:0};
+   }catch(_){rawFailure=true}
+   if(rawFailure)raw={status:'HELD',reason:'RAW_RECONCILE',attempted:remaining,copied:0};
+   let preservation=configured&&!hasLegacy?{status:'IDLE',attempted:0}:null;
+   if(hasLegacy&&spare>raw.attempted&&io.now()+cost<=stop&&check(g,'BACKUP',{})){
+    try{
+     let items=0;
+     for(let i=0;i<spare-raw.attempted&&io.now()+cost<=stop;i++){
+      const step=io.preserveLegacy(g,stop);
+      items+=step.items??0;preservation={...step,items};
+      if(step.status!=='RESUME'||!check(g,'BACKUP',{}))break;
+     }
+    }
+    catch(e){preservation={status:'HELD',reason:/^[A-Z0-9_]{1,80}$/.test(e?.message??'')?e.message:'LEGACY_READBACK'}}
+   }
+   let archive=null;
+   if(typeof io.archiveCandidate==='function'&&typeof io.prepareArchive==='function'&&io.now()+deadline.saveReserveMs+(cfg.backupStepCostMs??10000)<end){
+    const m=io.archiveCandidate(g);
+    if(m&&check(g,'ARCHIVE',{month:m.month})){
+     const proof=io.prepareArchive(m,g,end-deadline.saveReserveMs);
+     if(proof)archive={month:m.month,archived:io.archiveMonth(g,m.month,proof)===true};
+    }
+   }
+   return {status:'BACKUP',raw,financial,archive,...(configured?{preservation}:{})};
+  }
+  if(event?.role!=='DISPATCH')return {status:'BLOCKED'};
+  const gate=io.readGate(g);ok(gate?.verified===true&&num(gate.nextDue),'GATE');
+  if(gate.nextDue>io.now())return {status:'IDLE'};
+  const dates=io.dueDates(gate,g,32,integrated?Math.max(0,Math.min(deadline.hardEnd,deadline.leaseUntil,deadline.claimUntil)-deadline.saveReserveMs-io.now()):null);ok(Array.isArray(dates)&&dates.length<=32&&new Set(dates).size===dates.length&&dates.every(day),'DUE');
+  const out=[];let active=dates.slice(),steps=0;while(active.length&&steps<32){
+   const again=[];for(const d of active){
+    if(steps>=32||io.now()+deadline.saveReserveMs>=Math.min(deadline.hardEnd,deadline.leaseUntil,deadline.claimUntil))break;
+    steps++;const source=step(g,d,deadline),end=Math.min(deadline.hardEnd,deadline.leaseUntil,deadline.claimUntil);
+    const valuation=integrated&&num(deadline.financeCostMs)&&io.now()+deadline.financeCostMs+deadline.saveReserveMs<end?valueDate(g,d,{inputStamp:deadline.inputStamp}):{status:'WAIT_UNTIL'};
+    const f=num(deadline.financeCostMs)&&io.now()+deadline.financeCostMs+deadline.saveReserveMs<end?finance(g,d,{inputStamp:deadline.inputStamp,sameRun:true}):{status:'WAIT_UNTIL'};
+    out.push({date:d,source:source.status,finance:f.status,...(integrated?{valuation:valuation.status}:{})});
+    if((source.routeHeld===true||source.status==='COMMITTED'&&source.body?.nextDue<=io.now()&&source.body.items.some(i=>i.state!=='VERIFIED'))&&!['COMMITTED','NO_CHANGE','READ_BACK'].includes(f.status))again.push(d);
+   }active=again;
+  }return {status:'PROCESSED',out};
+ }
+ // Migration remains read-only until the real host proves exact pending,
+ // raw/inventory/backup/finance and display lineage. Never seed empty.
+ function validateSeed(g,manifest){
+  if(!check(g,'PREPARE',{}))return false;
+  return manifest?.schema==='C45_MIGRATION_V1'&&hex(manifest.pendingSha)&&hex(manifest.rawSha)&&hex(manifest.financeSha)&&
+   hex(manifest.backupSha)&&hex(manifest.displaySha)&&num(manifest.pendingCount)&&num(manifest.rawCount)&&
+   io.verifySeed(manifest,g)===true;
+ }
+ function reauthorize(g,s,evidence){
+  const ctx={route:route(s),generation:s.authorityGeneration};if(!check(g,'RECOVERY',ctx))return false;
+  return io.verifyRouteRecovery(s,evidence,g)===true&&io.noteRoute(route(s),{state:'READY',until:0,authorityGeneration:s.authorityGeneration},g,ctx)===true;
+ }
+ return {register,step,finance,run,validateSeed,reauthorize,key,route,normalize,identity,valueDate,rawBackupStep};
+}
+
+// Existing C4 sourceReceipt storage, one compact versioned root. Date packs
+// and month directories are immutable; no separate C44-specific file kinds.
+function _makeC45IndexedState734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b),day=_makeConfirmedCanonicalDayValidator_(),
+  hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),num=x=>Number.isSafeInteger(x)&&x>=0,max=Number.MAX_SAFE_INTEGER,
+  ok=(v,k)=>{if(!v)throw Error('C45_INDEX_'+k)};
+ ok(cfg?.scope==='C45_ISOLATED734'&&['hash','bytes','now','verifyScope','readRoot','casRoot','ensureLocal','readLocal','verifySeed'].every(k=>typeof io[k]==='function'),'PORT');
+ function auth(g,op,ctx){return io.verifyScope(g,{epoch:cfg.epoch,scope:cfg.scope,op,context:ctx},io.now())===true}
+ function read(r,schema){
+  ok(r?.kind==='sourceReceipt'&&hex(r.sha)&&typeof r.id==='string','REF');
+  const t=io.readLocal(r);ok(typeof t==='string'&&io.hash(t)===r.sha,'HASH');
+  const x=JSON.parse(t);ok(x.epoch===cfg.epoch&&x.kind==='sourceReceipt'&&c(x)===t&&x.body?.schema===schema,'SCHEMA');return x.body;
+ }
+ function put(body,g,op,ctx){
+  ok(auth(g,op,ctx),'AUTH');const t=c({epoch:cfg.epoch,kind:'sourceReceipt',body}),r={kind:'sourceReceipt',sha:io.hash(t)};
+  ok(io.bytes(t)<=2000000,'PAGE_SIZE');const x=io.ensureLocal(r,t);
+  ok(x?.verified===true&&x.text===t&&x.ref.kind===r.kind&&x.ref.sha===r.sha&&typeof x.ref.id==='string','READBACK');return x.ref;
+ }
+ function root(){
+  const r=io.readRoot();if(r===null)return null;
+  const {checksum,...b}=r;ok(r.schema==='C45_INDEX_ROOT_V1'&&r.epoch===cfg.epoch&&num(r.revision)&&num(r.nextDue)&&hex(checksum)&&h(b)===checksum&&io.bytes(c(r))<=4096,'ROOT');return r;
+ }
+ function readIndex(r){return read(r.index,'C45_INDEX_V1')}
+ function route(s){return h([s.source,s.route,s.contractSha,s.authorityGeneration])}
+ function summary(b){
+  ok(day(b.date)&&Array.isArray(b.items),'DAY');
+  let capture=max,finance=max,minSourceCost=max;const routes=new Map(),integrated=cfg.integration==='C46';
+  if(b.finance?.status!=='VERIFIED'){
+   if(b.items.every(i=>i.state==='VERIFIED'))finance=b.publicationHolds?.length?max:b.finance?.nextDue??0;
+   else for(const i of b.items){
+    if(i.state==='VERIFIED'||i.state==='BLOCKED')continue;
+    if(i.attempt)capture=Math.min(capture,i.nextDue);
+    else {const k=route(i.spec);routes.set(k,Math.min(routes.get(k)??max,i.nextDue));if(num(i.spec.costMs))minSourceCost=Math.min(minSourceCost,i.spec.costMs);}
+   }
+  }
+  const base={capture,finance,earliest:b.finance?.status==='VERIFIED'?null:b.date,routes:[...routes.entries()].sort((a,b)=>a[0].localeCompare(b[0])),pending:b.finance?.status==='VERIFIED'?0:1};
+  if(!integrated)return base;
+  const jobs=b.rawJobs??[],pending=jobs.filter(j=>j.status!=='VERIFIED');
+  return {...base,minSourceCost,valuation:!b.publicationHolds?.length&&b.items.every(i=>i.state==='VERIFIED')&&b.valuation?.status!=='VERIFIED'?b.valuation?.nextDue??0:max,
+   valuationPending:b.valuation?.status==='VERIFIED'?0:1,
+   latest:b.valuation?.status==='VERIFIED'?{date:b.date,ref:b.valuation.ref,state:'VERIFIED'}:b.valuation?.priorRef?{date:b.date,ref:b.valuation.priorRef,state:'STALE'}:null,
+   rawPending:pending.length,rawDue:Math.min(max,...pending.map(j=>j.nextDue))};
+ }
+ function mergeSummary(xs){
+  let capture=max,finance=max,pending=0,earliest=null,valuation=max,valuationPending=0,rawPending=0,rawDue=max,minSourceCost=max,latest=null;const routes=new Map();
+  for(const x of xs){capture=Math.min(capture,x.capture);pending+=x.pending;
+   if(x.earliest&&(!earliest||x.earliest<earliest)){earliest=x.earliest;finance=x.finance;}
+   for(const [k,v] of x.routes)routes.set(k,Math.min(routes.get(k)??max,v));
+   if(cfg.integration==='C46'){minSourceCost=Math.min(minSourceCost,x.minSourceCost??max);valuation=Math.min(valuation,x.valuation??max);valuationPending+=x.valuationPending??0;rawPending+=x.rawPending??0;rawDue=Math.min(rawDue,x.rawDue??max);
+    if(x.latest&&(!latest||x.latest.date>latest.date))latest=x.latest;}
+  }return {capture,finance,pending,earliest,routes:[...routes.entries()].sort((a,b)=>a[0].localeCompare(b[0])),
+   ...(cfg.integration==='C46'?{minSourceCost,valuation,valuationPending,rawPending,rawDue,latest}:{})};
+ }
+ function frontier(i){let d=null;for(const m of i.months){const x=m.summary.earliest;if(x&&(!d||x<d))d=x}return d;}
+ function dueContext(i){return {earliest:frontier(i),holds:new Map(i.routes.map(v=>[v.key,v.until]))}}
+ function next(s,v){return Math.min(s.capture,s.valuation??max,s.earliest===v.earliest?s.finance:max,...s.routes.map(([k,t])=>Math.max(t,v.holds.get(k)??0)));}
+ function indexDue(i){const v=dueContext(i);return Math.min(max,...i.months.map(m=>next(m.summary,v)))}
+ function pointer(i,d){
+  const entry=i.months.find(x=>x.month===d.slice(0,7));
+  if(entry){const m=read(entry.ref,'C45_MONTH_V1');ok(m.month===entry.month,'MONTH');return {entry,month:m,day:m.days.find(x=>x.date===d)??null};}
+  // Archive lookup is optional, exact and read-only; never enumerate months.
+  if(i.archive&&typeof io.readArchivedMonth==='function'){
+   const ref=io.readArchivedMonth(i.archive,d.slice(0,7));if(ref){const m=read(ref,'C45_MONTH_V1');ok(m.month===d.slice(0,7),'ARCHIVE_MONTH');return {archived:true,month:m,day:m.days.find(x=>x.date===d)??null};}
+  }return {entry:null,month:null,day:null};
+ }
+ function commit(before,i,g,op,ctx,preflight=null){
+  if(!auth(g,op,ctx))return false;
+  const ref=put(i,g,op,ctx),b={schema:'C45_INDEX_ROOT_V1',epoch:cfg.epoch,revision:(before?.revision??-1)+1,index:ref,nextDue:indexDue(i)};
+  if(cfg.integration==='C46'){
+   const summary=mergeSummary(i.months.map(m=>m.summary)),archived=i.archivedLatest??null;
+   b.rawDue=summary.rawDue;
+   // Preserve the same authenticated capsule in the existing compact root,
+   // not an additional file, backup, or control property.
+   const retained=before?.preflight??preflight;
+   if(retained)b.preflight=retained;
+   if(before?.preservation)b.preservation=before.preservation;
+   b.nextArchiveAt=Math.min(max,...i.months.filter(m=>m.summary.pending===0&&m.summary.rawPending===0&&m.summary.valuationPending===0).map(m=>Date.parse(m.month+'-01T00:00:00+09:00')).map(n=>{const d=new Date(n+9*3600000);return Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)-9*3600000;}));
+   b.latest=summary.latest&&(!archived||summary.latest.date>=archived.date)?summary.latest:archived;
+  }
+  const r={...b,checksum:h(b)};ok(io.bytes(c(r))<=4096,'ROOT_CAP');
+  let accepted=false;try{accepted=io.casRoot(before,r,g,op,ctx)===true}catch(_){}
+  const actual=root();return {committed:same(actual,r),ack:accepted}; // exact readback, no second write
+ }
+ function readPointer(d){ok(day(d),'DATE');const r=root();if(!r)return null;return pointer(readIndex(r),d).day?.ref??null;}
+ function casPointer(d,before,after,nextDue,g,op,ctx){
+  ok(day(d)&&num(nextDue),'DATE');const body=read(after,'C45_DAY_V1');ok(body.date===d,'DAY_ID');
+  // Only immutable metadata is staged. Bounded rebase if another date or
+  // route progressed; exact current day pointer must still match.
+  for(let attempt=0;attempt<2;attempt++){
+   const r=root();if(!r)return false;const i=readIndex(r),p=pointer(i,d);
+   if(!same(p.day?.ref??null,before??null))return false;
+   const m={schema:'C45_MONTH_V1',month:d.slice(0,7),days:(p.month?.days??[]).filter(x=>x.date!==d).concat({date:d,ref:after,summary:summary(body)}).sort((a,b)=>a.date.localeCompare(b.date))};
+   const mr=put(m,g,op,ctx),entry={month:m.month,ref:mr,summary:mergeSummary(m.days.map(x=>x.summary))};
+   const index={...i,previous:r.index,months:i.months.filter(x=>x.month!==entry.month).concat(entry).sort((a,b)=>a.month.localeCompare(b.month))};
+   const saved=commit(r,index,g,op,ctx);if(saved.committed){if(!saved.ack)throw Error('C45_INDEX_ACK_LOST');return true;}
+  }return false;
+ }
+ function routeState(k){const r=root();if(!r)return null;return readIndex(r).routes.find(v=>v.key===k)??null}
+ function noteRoute(k,v,g,ctx){
+  ok(hex(k)&&num(v?.until)&&['READY','WAIT_UNTIL','BLOCKED'].includes(v.state)&&hex(v.authorityGeneration),'ROUTE');
+  const op=ctx.route?'RECOVERY':'SOURCE';
+  for(let n=0;n<2;n++){
+   const r=root();if(!r)return false;const i=readIndex(r),old=i.routes.find(x=>x.key===k);
+   // Only a separately verified recovery op may reopen terminal denial.
+   if(old?.state==='BLOCKED'&&op!=='RECOVERY')return true;
+   const routes=i.routes.filter(x=>x.key!==k);if(v.state!=='READY')routes.push({key:k,...v});
+   if(commit(r,{...i,previous:r.index,routes},g,op,ctx).committed)return true;
+  }return false;
+ }
+ function readGate(){const r=root();return r?{verified:true,nextDue:r.nextDue,revision:r.revision}:null;}
+ function dueDates(gate,g,limit=32,available=null){
+  ok(num(limit)&&limit>0&&limit<=32,'LIMIT');const r=root(),now=io.now();if(!r||r.nextDue>now)return [];
+  const i=readIndex(r),v=dueContext(i),out=[],integrated=cfg.integration==='C46',cache=new Map();
+  // Budget admission rejects only a source whose minimum cost cannot fit;
+  // reconciliations and independent finance/valuation remain eligible.
+  const fits=s=>!integrated||!num(available)||s.capture<=now||(s.valuation??max)<=now||
+   (s.earliest===v.earliest&&s.finance<=now)||(s.minSourceCost??0)<available;
+  const due=s=>next(s,v)<=now&&fits(s);
+  const months=i.months.filter(m=>due(m.summary));
+  const readMonth=entry=>{if(!cache.has(entry.month)){const m=read(entry.ref,'C45_MONTH_V1');ok(m.month===entry.month,'MONTH');cache.set(entry.month,m);}return cache.get(entry.month)};
+  // Reserve one position for the most recent admissible date, then service
+  // historical work in due order. The same rule applies on every calendar day.
+  let newest=null;
+  if(integrated&&limit>1)for(const m of [...months].sort((a,b)=>b.month.localeCompare(a.month))){
+   const d=readMonth(m).days.filter(x=>due(x.summary)).sort((a,b)=>b.date.localeCompare(a.date))[0];
+   if(d){newest=d.date;break;}
+  }
+  const cap=limit-(newest?1:0);
+  for(const entry of months.sort((a,b)=>next(a.summary,v)-next(b.summary,v)||a.month.localeCompare(b.month))){
+   if(out.length>=cap&&(next(entry.summary,v)>out[out.length-1].due||next(entry.summary,v)===out[out.length-1].due&&entry.month>out[out.length-1].date.slice(0,7)))break;
+   const m=readMonth(entry);
+   for(const d of m.days.filter(x=>x.date!==newest&&due(x.summary)))out.push({date:d.date,due:next(d.summary,v)});
+   out.sort((a,b)=>a.due-b.due||a.date.localeCompare(b.date));
+   if(out.length>cap)out.length=cap;
+  }
+  return [...(newest?[newest]:[]),...out.map(x=>x.date)];
+ }
+ // Only inactive immutable pages. No mutable pointer or scheduled capability.
+ function stageMonths(g,plans){
+  ok(cfg.integration==='C46'&&auth(g,'PREPARE',{})&&Array.isArray(plans),'PREPARE');
+  const months=new Map(),dates=new Set();
+  for(const p of plans){
+   ok(day(p.date)&&!dates.has(p.date)&&p.generation===1&&!p.previousPlanSha&&!p.reuseKeys?.length&&
+    hex(p.financeVersion)&&hex(p.inputStamp)&&Array.isArray(p.specs)&&_c45PublicationHolds734_(p)&&p.planSha===_c45PlanIdentity734_(p,h)&&
+    (p.specs.length>0||p.publicationHolds?.length||hex(p.noDemandProof))&&p.specs.length<=128,'PLAN');
+   dates.add(p.date);
+   const items=p.specs.map(s=>{
+    ok(s.date===p.date&&s.asset&&s.source&&s.classId&&s.route&&[s.contractSha,s.calendarSha,s.authorityGeneration].every(hex)&&
+     ['OPEN','CARRY'].includes(s.session)&&(s.session==='CARRY'?day(s.sourceDate)&&s.sourceDate<p.date&&s.carry?.kind==='rawReceiptSet'&&
+     hex(s.carry.sha)&&typeof io.verifySeedCarry==='function'&&io.verifySeedCarry(s)===true:
+     s.sourceDate===p.date&&num(s.firstDue)&&s.firstDue>=Date.parse(p.date+'T00:00:00+09:00')&&
+     num(s.costMs)&&s.costMs>0&&num(s.retryMs)&&s.retryMs>0),'SPEC');
+    const proof=s.session==='CARRY'?s.carry:typeof io.seedObservation==='function'?io.seedObservation(s):null;
+    return {key:h([s.asset,s.source,s.sourceDate,s.classId,s.contractSha,s.calendarSha]),spec:s,
+     state:proof?'VERIFIED':'READY',nextDue:proof?max:s.firstDue,seq:0,...(proof?{proof}:{})};
+   });
+   ok(new Set(items.map(x=>x.key)).size===items.length,'DUPLICATE');
+   const body={schema:'C45_DAY_V1',previous:null,date:p.date,planSha:p.planSha,generation:1,inputStamp:p.inputStamp,
+    financeVersion:p.financeVersion,noDemandProof:p.noDemandProof??null,items,...(p.publicationHolds?.length?{publicationHolds:p.publicationHolds}:{}),
+    finance:p.publicationHolds?.length?{status:'WAIT_UNTIL',nextDue:max,reason:'PUBLICATION_HELD'}:{status:'READY',nextDue:0},
+    rawJobs:items.filter(i=>i.state==='VERIFIED'&&i.spec.session==='OPEN').map(i=>({ref:i.proof,status:'READY',nextDue:0})),valuation:{status:p.publicationHolds?.length?'WAIT_UNTIL':'READY',nextDue:p.publicationHolds?.length?max:0},
+    nextDue:items.every(i=>i.state==='VERIFIED')?(p.publicationHolds?.length?max:0):Math.min(max,...items.map(i=>i.nextDue))};
+   const month=p.date.slice(0,7),ref=put(body,g,'PREPARE',{});
+   if(!months.has(month))months.set(month,[]);
+   months.get(month).push({date:p.date,ref,summary:summary(body)});
+  }
+  return [...months.keys()].sort().map(month=>put({schema:'C45_MONTH_V1',month,
+   days:months.get(month).sort((a,b)=>a.date.localeCompare(b.date))},g,'PREPARE',{}));
+ }
+ function initialize(g,seed,preflight=null){
+  if(root()!==null||!auth(g,'PREPARE',{})||seed?.schema!=='C45_MIGRATION_V1'||!Array.isArray(seed.months)||!num(seed.pendingCount)||
+   !num(seed.rawCount)||io.verifySeed(seed,g)!==true)return false;
+  const months=[];let count=0,rawJobs=0,rawPending=0,valuationPending=0;const seen=new Set(),dueWork=new Set(),rawJobKeys=new Set();
+  for(const ref of seed.months){
+   const m=read(ref,'C45_MONTH_V1');ok(!seen.has(m.month)&&Array.isArray(m.days),'MONTH_SEED');seen.add(m.month);
+   const dates=new Set();for(const d of m.days){const b=read(d.ref,'C45_DAY_V1');
+    ok(b.date===d.date&&d.date.slice(0,7)===m.month&&!dates.has(d.date)&&same(summary(b),d.summary),'DAY_SEED');
+    if(cfg.integration==='C46'){
+     ok(Array.isArray(b.rawJobs)&&b.valuation&&new Set(b.rawJobs.map(j=>j.ref?.sha)).size===b.rawJobs.length&&
+      b.rawJobs.every(j=>j.ref?.kind==='rawReceiptSet'&&hex(j.ref.sha)&&['READY','WAIT_UNTIL','BLOCKED','VERIFIED'].includes(j.status)&&num(j.nextDue)&&
+       (j.status!=='VERIFIED'||j.proof?.schema==='C46_RAW_BACKUP_V1'))&&
+      b.items.filter(j=>j.state==='VERIFIED'&&j.spec.session==='OPEN').every(j=>b.rawJobs.some(x=>x.ref.sha===j.proof?.sha)),'RAW_SEED');
+     for(const j of b.rawJobs)rawJobKeys.add(c([b.date,j.ref.sha]));
+     rawJobs+=b.rawJobs.length;rawPending+=d.summary.rawPending;valuationPending+=d.summary.valuationPending;
+     if(d.summary.pending>0||d.summary.valuationPending>0)dueWork.add(b.date);
+    }dates.add(d.date)}
+   const s=mergeSummary(m.days.map(d=>d.summary));count+=s.pending;months.push({month:m.month,ref,summary:s});
+  }
+  if(count!==seed.pendingCount)return false;
+  if(cfg.integration==='C46'&&(seed.integration!=='C46'||seed.activeRawJobs!==rawJobs||seed.activeRawPending!==rawPending||seed.activeValuationPending!==valuationPending))return false;
+  if(preflight){
+   const p=preflight.body,dates=seed.requiredDates;
+   if(cfg.integration!=='C46'||p?.schema!==(cfg.commonConnection===true?'C46_OWNER_PREFLIGHT_PROOF_V2':'C46_OWNER_PREFLIGHT_PROOF_V1')||!hex(preflight.proofSha)||h(p)!==preflight.proofSha||
+    p.pairSha!==seed.pairSha||!Array.isArray(dates)||new Set(dates).size!==dates.length||dates.some(d=>!day(d)||!dueWork.has(d))||
+    h(dates.slice().sort())!==p.requiredDatesSha)return false;
+   if(cfg.commonConnection===true){const retained=seed.retainedRawJobs??[];
+    if(!Array.isArray(retained)||retained.length!==p.retainedRawJobsCount||new Set(retained.map(c)).size!==retained.length||
+     retained.some(x=>!Array.isArray(x)||x.length!==2||!day(x[0])||!hex(x[1])||!rawJobKeys.has(c(x)))||
+     h(retained.slice().sort((a,b)=>c(a).localeCompare(c(b))))!==p.retainedRawJobsSha)return false;}
+  }
+  const routes=seed.routes??[];ok(Array.isArray(routes)&&new Set(routes.map(v=>v.key)).size===routes.length&&routes.every(v=>hex(v.key)&&num(v.until)&&hex(v.authorityGeneration)&&['WAIT_UNTIL','BLOCKED'].includes(v.state)),'ROUTE_SEED');
+  return commit(null,{schema:'C45_INDEX_V1',months:months.sort((a,b)=>a.month.localeCompare(b.month)),routes,archive:seed.archive??null,previous:null},g,'PREPARE',{},preflight).committed;
+ }
+ function archiveMonth(g,month,proof){
+  const ctx={month};if(!auth(g,'ARCHIVE',ctx)||typeof io.verifyArchive!=='function'||typeof io.readArchivedMonth!=='function')return false;
+  const r=root();if(!r)return false;const i=readIndex(r),m=i.months.find(x=>x.month===month);
+  if(!m||m.summary.pending!==0||!proof?.archiveRef||cfg.integration==='C46'&&(m.summary.rawPending!==0||m.summary.valuationPending!==0))return false;
+  if(io.verifyArchive(proof,m,i.archive,g)!==true||!refOkArchive(proof.archiveRef)||!same(io.readArchivedMonth(proof.archiveRef,month),m.ref))return false;
+  const archivedLatest=cfg.integration==='C46'&&m.summary.latest&&(!i.archivedLatest||m.summary.latest.date>i.archivedLatest.date)?m.summary.latest:i.archivedLatest;
+  return commit(r,{...i,previous:r.index,months:i.months.filter(x=>x.month!==month),archive:proof.archiveRef,...(cfg.integration==='C46'&&archivedLatest?{archivedLatest}:{})},g,'ARCHIVE',ctx).committed;
+ }
+ function refOkArchive(r){return r?.kind==='sourceReceipt'&&hex(r.sha)&&typeof r.id==='string'}
+ function financeFrontier(){const r=root();return r?frontier(readIndex(r)):null;}
+ function backupDates(g,limit=8){
+  const r=root(),n=io.now();if(cfg.integration!=='C46'||!r||r.rawDue>n)return [];
+  const i=readIndex(r),out=[];
+  for(const entry of i.months.filter(m=>m.summary.rawDue<=n).sort((a,b)=>a.month.localeCompare(b.month))){
+   const m=read(entry.ref,'C45_MONTH_V1');
+   for(const d of m.days.filter(d=>d.summary.rawDue<=n)){out.push(d.date);if(out.length===limit)return out;}
+  }return out;
+ }
+ function readPreflightProof(sha){
+  const r=root(),p=r?.preflight;
+  if(cfg.integration!=='C46'||!p)return null;
+  if(sha===null&&cfg.commonConnection===true)sha=p.proofSha;
+  if(p.proofSha!==sha||!hex(sha)||h(p.body)!==sha)return null;
+  return {body:p.body,rootSha:r.checksum,revision:r.revision};
+ }
+ function readLatestDaily(){const r=root();return cfg.integration==='C46'?r?.latest??null:null;}
+ function archiveCandidate(g){
+  const r=root();if(cfg.integration!=='C46'||!r||r.nextArchiveAt>io.now())return null;
+  const i=readIndex(r),month=new Date(io.now()+9*3600000).toISOString().slice(0,7);
+  return i.months.find(m=>m.month<month&&m.summary.pending===0&&m.summary.rawPending===0&&m.summary.valuationPending===0)??null;
+ }
+ return {stageMonths,readPointer,casPointer,routeState,noteRoute,readGate,dueDates,financeFrontier,initialize,archiveMonth,backupDates,readLatestDaily,archiveCandidate,readPreflightProof};
+}

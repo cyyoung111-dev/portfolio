@@ -304,7 +304,20 @@ const auditWorkflow=fs.readFileSync(
 assert.match(auditWorkflow,/name: Briefing optional source availability audit/);
 assert.match(auditWorkflow,/environment: portfolio-production-gas/);
 assert.match(auditWorkflow,/run: node scripts\/audit-briefing-source-gaps-readonly.mjs/);
-assert.match(auditWorkflow,/github.ref == 'refs\/heads\/main'/);
+function assertManualBriefingAudit(source){
+ assert.match(source,/^on:\n  workflow_dispatch:\npermissions:/m);
+ assert.doesNotMatch(source,/^  (push|pull_request|schedule|workflow_run):/m);
+ assert.match(source,/^      github\.repository == 'cyyoung111-dev\/portfolio' &&\n      github\.ref == 'refs\/heads\/main' &&\n      github\.event_name == 'workflow_dispatch'$/m);
+}
+assertManualBriefingAudit(auditWorkflow);
+for(const event of ['push','pull_request','schedule','workflow_run']){
+ const altered=auditWorkflow.replace('  workflow_dispatch:\n','  '+event+':\n  workflow_dispatch:\n');
+ assert.notEqual(altered,auditWorkflow);
+ assert.throws(()=>assertManualBriefingAudit(altered),{name:'AssertionError'});
+}
+const autoAudit=auditWorkflow.replace("github.event_name == 'workflow_dispatch'","github.event_name == 'push'");
+assert.notEqual(autoAudit,auditWorkflow);
+assert.throws(()=>assertManualBriefingAudit(autoAudit),{name:'AssertionError'});
 assert.doesNotMatch(auditWorkflow,/sendTelegram\(|--apply|price-history\.write|GAS_DEPLOY_DRY_RUN/);
 
 console.log('BRIEFING_SOURCE_COVERAGE_PASS core=6 optional=3 unconnected='

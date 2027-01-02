@@ -42,6 +42,7 @@ function loadMarketBriefingRuntime() {
 }
 
 document.addEventListener('DOMContentLoaded', function() {
+  if (window.PortfolioOwnerReadMode?.isActive() === true) return;
   const dateInput = $el('quickDateInput');
   if (dateInput) dateInput.value = getDateStr(0);
   syncAcctOrder();

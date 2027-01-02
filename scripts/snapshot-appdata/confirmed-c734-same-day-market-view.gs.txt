@@ -1,0 +1,166 @@
+// Same-day market valuation is a distinct versioned *read view*, never a
+// financial day seal, canonical RAW replay, ledger write, or new clock.
+// Existing exact-close, FX, ledger calculator & normal midnight continuity
+// stay intact. All adapters below are private and isolated candidate-only.
+function _readConfirmedC734SameDayInboxWitnesses_(cfg,req,prior,authority,io){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),h=x=>io.hash(c(x)),hex=x=>/^[a-f0-9]{64}$/.test(x||'');
+ const out=(reason,extra={})=>({outcome:reason,...extra,financialWrites:0,publicationAuthorized:false});
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||cfg.marketCloseViewOnly!==true||
+    !req||!authority||!io||!['now','hash','hashBytes','decodeRaw','readInbox','verifyPlan','verifyProviderDay','recheck'].every(k=>typeof io[k]==='function'))return out('PORT_HELD');
+ const now=io.now(),today=new Date(now+32400000).toISOString().slice(0,10),day=req.date,approval=authority.approval,plan=authority.plan;
+ const source=_confirmedInputManifest_(prior,io.hash).source;
+ if(!/^2026-12-(?:29|30)$/.test(day)||day!==today||now<Date.parse(day+'T16:00:00+09:00')||
+    !same(req.source,source)||!same(authority.source,source)||authority.pending!==false||authority.singleWriter!==true||!hex(authority.headSha)||!hex(authority.consumerSha)||!hex(authority.policySha)||
+    !approval||approval.scope!=='C734_MARKET_VIEW_INBOX_ONLY_734'||approval.ownerApproved!==true||
+    !/^issue734-comment-[1-9][0-9]+$/.test(approval.approvalReceipt||'')||approval.date!==day||
+    !Number.isSafeInteger(approval.approvedAt)||approval.approvedAt>now||!Number.isSafeInteger(approval.notBefore)||approval.notBefore<approval.approvedAt||!Number.isSafeInteger(approval.expiresAt)||approval.notBefore>now||
+    approval.expiresAt<=now||approval.expiresAt>Date.parse(day+'T00:00:00+09:00')+86400000||
+    approval.expiresAt>authority.expiresAt||!hex(approval.planSha)||approval.planSha!==authority.planRef?.sha||
+    approval.headSha!==authority.headSha||approval.consumerSha!==authority.consumerSha||approval.policySha!==authority.policySha||!same(approval.codes,['F00001','F00002'])||plan?.ownerReviewed!==true||plan.scope!=='SOURCE_COLLECTION_ONLY'||!plan.rollingApproval||!Array.isArray(plan?.jobs)||
+    io.verifyPlan(authority,req)!==true)return out('AUTHORITY_HELD');
+ if(!Array.isArray(req.codes)||!req.codes.length||new Set(req.codes).size!==req.codes.length||req.codes.some(k=>!approval.codes.includes(k)))return out('EXACT_SCOPE_HELD');
+ const refs=[];
+ for(const code of req.codes){
+  const matches=plan.jobs.filter(j=>j.kind==='NAV'&&j.handler==='runPortfolioMorningKrxBackfill0845'&&j.code===code&&j.from===day&&j.to===day);
+  if(matches.length!==1||matches[0].runDayStatus!=='OPEN'||matches[0].runDate<=day||
+     !hex(matches[0].navCalendarEvidenceSha)||!Array.isArray(matches[0].closed)||matches[0].closed.includes(day)||
+     io.verifyProviderDay(matches[0],day,authority)!==true)return out('CALENDAR_HELD');
+  const j=matches[0],receipt=io.readInbox(code,day);
+  if(!receipt)return out('INBOX_NOT_RECEIVED',{code,date:day});
+  try{
+   if(!hex(receipt.sha)||io.hashBytes(receipt.bytes)!==receipt.sha||io.decodeRaw(receipt.bytes)!==receipt.text||io.hash(receipt.text)!==receipt.sha)return out('INBOX_DIGEST_HELD');
+   const value=_parseKofiaHanwhaDisclosure734_({today,code,from:day,to:day,closed:j.closed,sameDayObservation:true},prior,io,receipt.text,now);
+   const observedAt=Date.parse(value.disclosureObservedAt);
+   if(observedAt<Date.parse(day+'T16:00:00+09:00'))return out('PRE_CLOSE_OBSERVATION_HELD');
+   // Normalize locally with the same verified exact-class parser/math; the
+   // witness fingerprint is NOT the canonical source receipt or replay key.
+   const rows=value.rows.map(x=>({date:x.date,effectiveDate:x.date,nav:x.nav}));
+   const witnessSha=h({scope:'SAME_DAY_MARKET_VIEW_WITNESS',date:day,code,source,planSha:approval.planSha,observedAt,rawSha:value.rawSha,normalizedRowsSha:h(rows)});
+   const norm=_normalizeIndependentNavExtract734_(prior,{code,provider:value.provider,classId:value.classId,confirmed:true,sourceEvidenceVerified:true,
+    rawSha:value.rawSha,receiptSha:witnessSha,rows,rowsSha:h(rows)},io.hash);
+   refs.push({kind:code,evidenceMode:'SAME_DAY_MARKET_VIEW_WITNESS',witnessSha,ref:{sha:witnessSha},
+    planRef:{sha:approval.planSha},rawSha:value.rawSha,rowsSha:norm.rowsSha,rows:norm.rows,
+    unchanged:norm.rows.length===0,observedAt});
+  }catch(e){return out('EXACT_INBOX_HELD',{code,reason:String(e?.message||'PROOF').slice(0,100)})}
+ }
+ if(io.recheck(authority,req,refs)!==true)return out('INPUT_DRIFT');
+ return out('MARKET_INBOX_WITNESSES_READY',{date:day,source,refs});
+}
+// Use the same real calculator preview output, but keep its immutable
+// materialized result separate from the canonical financial snapshot.
+// Never show it as the current verified view after an input/receipt revision.
+function _makeConfirmedC734MarketViewCandidate_(cfg,io){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),h=x=>io.hash(c(x)),hex=x=>/^[a-f0-9]{64}$/.test(x||'');
+ const result=(outcome,extra={})=>({outcome,...extra,canonicalFinancialWrites:0,daySealed:false,publicationAuthorized:false});
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||cfg.marketCloseViewOnly!==true||
+    !io||io.scope!=='C734_MARKET_VIEW_FIXTURE_ONLY'||!['now','hash','current','read','compareAndSet','lock','verifyPreview','verifyMarketEvidence'].every(k=>typeof io[k]==='function'))throw Error('MARKET_VIEW_CONFIG');
+ function currentMatches(p,v){return v?.pending===false&&v.singleWriter===true&&same(v.source,p.source)&&v.headSha===p.capturedHeadSha&&
+  v.date===p.date&&v.marketProofSha===h(p.proofs)&&v.canonicalDate<p.date&&io.verifyMarketEvidence(p,v)===true}
+ function valid(p){
+  if(p?.outcome!=='MARKET_VALUES_VERIFIED_CANDIDATE'||p.financialWrite!==false||p.publicationAuthorized!==false||p.committed!==false||
+     p.eodVerified!==false||!hex(p.rowsSha)||!Array.isArray(p.rows)||!p.rows.length||h(p.rows)!==p.rowsSha||
+     !hex(p.previewKey)||!hex(p.capturedHeadSha)||!['KRX','F00001','F00002','FX'].every(k=>hex(p.proofs?.[k]?.rawSha)&&
+        (hex(p.proofs[k].receiptSha)||(['F00001','F00002'].includes(k)&&hex(p.proofs[k].witnessSha)&&p.proofs[k].evidenceMode==='SAME_DAY_MARKET_VIEW_WITNESS')))||
+     !hex(p.source?.manifestSha)||!same(_confirmedInputManifest_(p.candidateBundle,io.hash).source,p.candidateSource)||
+     p.previewKey!==h(['C734_UNPUBLISHED_PREVIEW',p.date,p.source,p.candidateSource,p.capturedHeadSha,p.proofs]))return false;
+  if(p.candidateBundle.inputs.closingPrices.marketDates.KRX!==p.date||p.candidateBundle.inputs.fx.marketDates.FX!==p.date||
+     !p.rows.every(r=>Array.isArray(r)&&r[0]===p.date&&r.length===12&&[r[5],r[7],r[8]].every(Number.isSafeInteger)&&r[7]-r[5]===r[8])||
+     new Set(p.rows.map(r=>r[1])).size!==p.rows.length)return false;
+  return io.verifyPreview(p)===true
+ }
+ function store(p){
+  if(!valid(p))return result('PROOF_HELD');
+  const now=io.now(),today=new Date(now+32400000).toISOString().slice(0,10);
+  if(p.date!==today||now<Date.parse(today+'T16:00:00+09:00'))return result('MARKET_NOT_CLOSED');
+  return io.lock(()=>{
+   const v=io.current();if(!currentMatches(p,v))return result('INPUT_DRIFT');
+   const old=io.read(),fingerprint=h([p.date,p.source,p.capturedHeadSha,p.rowsSha,p.proofs]);
+   if(old&&(!old.body||old.sha!==h(old.body)||old.body.scope!=='C734_MARKET_VALUES_AT_LEDGER_REVISION_ONLY'||!Number.isSafeInteger(old.body.version)||old.body.date>p.date))return result('PREVIOUS_VIEW_HELD');
+   if(old?.body?.fingerprint===fingerprint&&old.sha===h(old.body))return result('UNCHANGED_VERIFIED_VIEW',{record:old});
+   const body={scope:'C734_MARKET_VALUES_AT_LEDGER_REVISION_ONLY',date:p.date,source:p.source,headSha:p.capturedHeadSha,
+    marketProofSha:h(p.proofs),rowsSha:p.rowsSha,rows:p.rows,proofs:p.proofs,fingerprint,
+    version:(old?.body?.version||0)+1,observedAt:now,marketValuesVerified:true,canonicalSnapshot:false,daySealed:false};
+   const rec={body,sha:h(body)};
+   let uncertain=false;try{if(io.compareAndSet(old?.sha||null,rec)!==true)uncertain=true}catch(_){uncertain=true}
+   const saved=io.read();
+   if(!same(saved,rec))return result(uncertain?'VIEW_COMMIT_UNCERTAIN':'VIEW_READBACK_FAILED');
+   if(!currentMatches(p,io.current()))return result('VIEW_STALE_AFTER_COMMIT');
+   return result('MARKET_VIEW_READBACK_VERIFIED',{record:saved})
+  })
+ }
+ function readView(){
+  const p=io.read(),v=io.current();
+  if(!p||p.sha!==h(p.body)||p.body.scope!=='C734_MARKET_VALUES_AT_LEDGER_REVISION_ONLY'||p.body.daySealed!==false||
+     p.body.marketValuesVerified!==true||p.body.canonicalSnapshot!==false||h(p.body.rows)!==p.body.rowsSha)return result('NO_VERIFIED_VIEW');
+  const r=p.body;
+  if(v.canonicalDate>=r.date)return result('CANONICAL_SUPERSEDES_VIEW');
+  if(v.pending!==false||v.singleWriter!==true||!same(v.source,r.source)||v.headSha!==r.headSha||v.marketProofSha!==r.marketProofSha||v.date!==r.date||
+     io.verifyMarketEvidence(r,v)!==true)return result('VIEW_STALE_RECALCULATE');
+  return result('MARKET_VALUES_AT_LEDGER_REVISION',{date:r.date,rows:r.rows,rowsSha:r.rowsSha,ledgerRevision:r.source.ledgerSha,marketValuesVerified:true,viewSha:p.sha})
+ }
+ return Object.freeze({store,readView});
+}
+
+// Existing observer's exact capture -> private copy-on-write mailbox.
+// This is the fallback for Drive files without a usable strong ETag, NOT a
+// relaxed in-place overwrite. Real owner adapter and immutable intent store
+// must be independently verified before it can be installed.
+function _transferC734SameDayInboxCopyCandidate_(cfg,request,prior,io){
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),h=x=>io.hash(c(x)),hex=x=>/^[a-f0-9]{64}$/.test(x||'');
+ const out=(outcome,extra={})=>({outcome,...extra,financialWrites:0,publicationAuthorized:false,providerRequests:0});
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||io?.scope!=='C734_INBOX_COPY_FIXTURE_ONLY'||
+    !['now','hash','hashBytes','decodeRaw','encodeText','lock','current','readMailbox','readIntent','saveIntent','recoverCopy','createPrivateCopy','readCopy','switchPin'].every(k=>typeof io[k]==='function')||
+    !['F00001','F00002'].includes(request?.code)||!/^2026-12-(?:29|30)$/.test(request.date||'')||
+    !['16:30','19:30'].includes(request.slot)||request.scope!=='C734_EXACT_OBSERVED_MAILBOX_COPY_734'||
+    request.ownerApproved!==true||!/^issue734-comment-[1-9][0-9]+$/.test(request.approvalReceipt||''))return out('UNBOUND');
+ const today=new Date(io.now()+32400000).toISOString().slice(0,10);
+ if(today!==request.date||!Number.isSafeInteger(request.expiresAt)||request.expiresAt<=io.now()||
+    request.expiresAt>Date.parse(today+'T00:00:00+09:00')+86400000||!same(request.source,_confirmedInputManifest_(prior,io.hash).source))return out('AUTHORITY_HELD');
+ const parse=text=>_parseKofiaHanwhaDisclosure734_({today,code:request.code,from:today,to:today,closed:request.closed,sameDayObservation:true},prior,io,text,io.now());
+ const good=box=>box?.metadata?.ownedByMe===true&&box.metadata.shared===false&&box.metadata.trashed===false&&
+  box.metadata.isAppAuthorized===true&&box.metadata.mimeType==='application/json'&&box.metadata.spaces?.includes('drive')&&
+  hex(box.metadata.sha256Checksum)&&io.hashBytes(box.bytes)===box.metadata.sha256Checksum&&
+  same(JSON.parse(io.decodeRaw(box.bytes)),box.body)&&box.body.schema==='KOFIA_PUBLIC_DISCLOSURE_MAILBOX_V1'&&
+  Array.isArray(box.body.receipts)&&box.body.receipts.length<=14&&new Set(box.body.receipts.map(x=>x.date)).size===box.body.receipts.length&&
+  box.body.receipts.every(x=>hex(x.sha)&&typeof x.text==='string'&&io.hash(x.text)===x.sha);
+ return io.lock(()=>{
+  try{
+   if(io.current(request)!==true)return out('FENCE_CHANGED');
+   const old=io.readMailbox(request.code);
+   if(!good(old))return out('MAILBOX_HELD');
+   const row=old.body.receipts.find(r=>r.date===today);
+   if(row){parse(row.text);return out(row.sha===request.observation?.receiptSha?'ALREADY_VERIFIED':'EXACT_DATE_CONFLICT')}
+   const obs=request.observation;
+   if(obs?.kind!=='RENDERED_OFFICIAL_TABLE_ROWS'||obs.code!==request.code||obs.date!==today||obs.slot!==request.slot||
+      !hex(obs.receiptSha)||typeof obs.text!=='string'||io.hash(obs.text)!==obs.receiptSha)return out('OBSERVATION_HELD');
+   if(old.body.receipts.length>=14)return out('MAILBOX_FULL');
+   try{parse(obs.text)}catch(e){return out(e?.message==='KOFIA_NAV_TARGET'&&obs.completeRange===true?'UNPUBLISHED':'EXACT_EVIDENCE_HELD')}
+   const body={...old.body,receipts:[...old.body.receipts,{date:today,text:obs.text,sha:obs.receiptSha}]};
+   const bytes=io.encodeText(JSON.stringify(body)),digest=io.hashBytes(bytes);
+   if(bytes.length>300000)return out('MAILBOX_FULL');
+   const intent={scope:request.scope,code:request.code,date:today,oldId:old.metadata.id,oldVersion:old.metadata.version,
+    oldSha:old.metadata.sha256Checksum,digest,observationSha:obs.receiptSha,source:request.source,approvalReceipt:request.approvalReceipt};
+   const key=h(intent);let saved=io.readIntent(key),copy=null;
+   if(saved){if(!same(saved.intent,intent)||saved.started!==true)return out('INTENT_DRIFT');
+    copy=saved.copy||io.recoverCopy(key,intent);if(!copy)return out('COPY_UNCERTAIN');}
+   else{
+    io.saveIntent(key,{intent,started:true,copy:null});
+    if(!same(io.readIntent(key),{intent,started:true,copy:null}))return out('INTENT_READBACK_HELD');
+    try{copy=io.createPrivateCopy(key,intent,bytes,old.metadata)}catch(_){return out('COPY_UNCERTAIN')}
+    if(!copy)return out('COPY_UNCERTAIN');
+    io.saveIntent(key,{intent,started:true,copy});
+   }
+   const after=io.readCopy(copy);
+   if(!good(after)||after.metadata.id===old.metadata.id||after.metadata.sha256Checksum!==digest||
+      !same(after.body,body)||after.metadata.name!==old.metadata.name)return out('COPY_READBACK_HELD');
+   const re=io.readMailbox(request.code);
+   if(io.current(request)!==true||!good(re)||re.metadata.id!==old.metadata.id||re.metadata.version!==old.metadata.version||
+      re.metadata.sha256Checksum!==old.metadata.sha256Checksum)return out('FENCE_CHANGED');
+   try{io.switchPin(request.code,old.metadata.id,after.metadata.id)}catch(_){}
+   const pinned=io.readMailbox(request.code);
+   if(!good(pinned)||pinned.metadata.id!==after.metadata.id||pinned.metadata.sha256Checksum!==digest||
+      pinned.body.receipts.find(r=>r.date===today)?.sha!==obs.receiptSha)return out('PIN_UNCERTAIN');
+   return out('COPY_PINNED_READBACK',{oldRetained:true,newId:after.metadata.id,date:today});
+  }catch(_){return out('COPY_HELD')}
+ });
+}

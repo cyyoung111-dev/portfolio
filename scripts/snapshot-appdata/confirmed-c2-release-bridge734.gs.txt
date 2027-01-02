@@ -1,0 +1,76 @@
+// Candidate only. This module contains no trigger, source or Writer action.
+// A registry is generated for a reviewed static release. Never use eval,
+// dynamic global name lookup, or a second financial route pointer.
+function _ownerC2ReleaseBridgeSha734_(env,wrappers){
+ const keys=Object.keys(wrappers).sort(),h=s=>env.hash(String(s).replace(/\r\n/g,'\n'));
+ if(!keys.length||keys.some(k=>typeof wrappers[k]!=='function'))throw Error('C2_RELEASE_WRAPPERS');
+ return env.hash(_confirmedInputCanonical_([
+  [_ownerC2ReleaseBridgeSha734_,_ownerC2ReleaseResolve734_,_ownerC2ReleaseDispatch734_,_ownerC2ReleaseProbe734_,_ownerC2ReleaseActive734_,_ownerC2ReleaseRoute734_].map(h),
+  keys.map(k=>[k,h(wrappers[k])])
+ ]));
+}
+function _ownerC2ReleaseResolve734_(env,expected,registry,wrappers){
+ const c=_confirmedInputCanonical_,hex=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v),
+  h=s=>env.hash(String(s).replace(/\r\n/g,'\n')),check=(ok,k)=>{if(!ok)throw Error('C2_RELEASE_'+k);};
+ check(hex(expected)&&Array.isArray(registry)&&registry.length>0&&registry.length<=8,'REGISTRY');
+ const keys=Object.keys(wrappers).sort(),bridgeSha=_ownerC2ReleaseBridgeSha734_(env,wrappers),matches=[];
+ for(const row of registry){
+  const d=row?.descriptor;
+  check(d&&[d.releaseId,d.factorySha,d.rawConsumerSha,d.rawCodeSha,d.manifestSha].every(hex)&&
+   Array.isArray(d.entries)&&c(d.entries)===c(keys)&&typeof row.factory==='function'&&
+   row.factory.name===d.factoryName,'DESCRIPTOR');
+  const bound=env.hash(c(['C2_RELEASE_BRIDGE_734',d.releaseId,d.factorySha,d.rawConsumerSha,d.rawCodeSha,d.manifestSha,d.entries,bridgeSha]));
+  if(bound===expected)matches.push({row,d,bound});
+ }
+ check(matches.length===1,'UNAPPROVED_OR_AMBIGUOUS');
+ const {row,d,bound}=matches[0];
+ // Validate the selected bundle only. Dormant additions cannot change the
+ // active release fingerprint or incur reads/provider calls each dispatch.
+ check(h(row.factory)===d.factorySha,'FACTORY_SHA');
+ const release=row.factory(Object.freeze({consumerSha:bound,rawConsumerSha:d.rawConsumerSha}));
+ check(release&&typeof release.rawConsumer==='function'&&typeof release.rawCode==='function'&&typeof release.ownerRoute==='function'&&
+  c(Object.keys(release.entries||{}).sort())===c(keys)&&keys.every(k=>typeof release.entries[k]==='function'),'EXPORTS');
+ const rawConsumer=release.rawConsumer(s=>env.hash(s)),rawCode=release.rawCode(s=>env.hash(s));
+ check(rawConsumer===d.rawConsumerSha&&rawCode===d.rawCodeSha&&
+  release.entries._rollingPublicationConsumerSha734_(s=>env.hash(s))===bound,'RELEASE_FINGERPRINT');
+ return {release,proof:{consumerSha:bound,bridgeSha,releaseId:d.releaseId,factorySha:d.factorySha,rawConsumerSha:rawConsumer,rawCodeSha:rawCode,manifestSha:d.manifestSha}};
+}
+function _ownerC2ReleaseProbe734_(expected){
+ // Pure read-only identity validation used by a reviewed bootstrap while
+ // control is closed. It neither selects a business grant nor invokes a job.
+ const env=_ownerControlRecordGasEnv1680_();
+ return _ownerC2ReleaseResolve734_(env,expected,_ownerC2ReleaseRegistry734_(),_ownerC2ReleaseWrappers734_()).proof;
+}
+function _ownerC2ReleaseActive734_(entry){
+ const env=_ownerControlRecordGasEnv1680_(),cfg=JSON.parse(env.get('confirmed_install_config_v1')||'null'),
+  check=(ok,k)=>{if(!ok)throw Error('C2_RELEASE_'+k);},c=_confirmedInputCanonical_;
+ check(cfg&&cfg.projectId===env.projectId(),'CONFIG');
+ const root='confirmed_install_'+cfg.epoch+'_',read=k=>JSON.parse(env.get(root+k)||'null');
+ const controlRef=read('control_ref'),approvalRef=read('c15_owner_approval_ref');
+ const physical=['runConfirmedC15Dispatcher734','runConfirmedPortableBackup2230','ownerRefreshSingleWriterClock734'];
+ if(!controlRef&&physical.includes(entry))return null;
+ check(controlRef?.sha&&approvalRef?.sha,'CONTROL_CLOSED');
+ // Immutable authority (not a mutable release pointer/hint) selects the code.
+ // The chosen release still performs its existing exact trigger UID, source,
+ // finance, backup, current lease, pending Writer, scope and CAS validation.
+ const a=_readJointCashRecord734_(env,cfg,approvalRef,'c15-approval-734');
+ const ctl=_readJointCashRecord734_(env,cfg,controlRef,'control');
+ check(a.ownerApproved===true&&/^issue734-comment-[1-9]\d*$/.test(a.approvalReceipt||'')&&
+  Number.isSafeInteger(a.approvedAt)&&a.approvedAt<=env.now()&&Number.isSafeInteger(a.expiresAt)&&env.now()<a.expiresAt&&
+  ctl.c15ApprovalSha===approvalRef.sha,'ACTIVE_AUTHORITY');
+ const chosen=_ownerC2ReleaseResolve734_(env,a.consumerSha,_ownerC2ReleaseRegistry734_(),_ownerC2ReleaseWrappers734_());
+ check(c(read('control_ref'))===c(controlRef)&&c(read('c15_owner_approval_ref'))===c(approvalRef)&&env.now()<a.expiresAt,'DRIFT');
+ return {chosen,env,cfg};
+}
+function _ownerC2ReleaseDispatch734_(entry,args){
+ const active=_ownerC2ReleaseActive734_(entry);
+ if(!active)return {outcome:'C2_RELEASE_CONTROL_CLOSED',publicationAuthorized:false};
+ const {chosen}=active;
+ if(!Object.prototype.hasOwnProperty.call(chosen.release.entries,entry)||!Array.isArray(args))throw Error('C2_RELEASE_ENTRY');
+ return chosen.release.entries[entry](...args);
+}
+function _ownerC2ReleaseRoute734_(phase,grantRef=null){
+ if(!(phase==='PREVIEW'&&grantRef===null)&&!(['COMMIT','ROLLBACK'].includes(phase)&&/^[a-f0-9]{64}$/.test(grantRef?.sha||'')))throw Error('C2_RELEASE_ROUTE_PHASE');
+ const active=_ownerC2ReleaseActive734_('OWNER_ROUTE');
+ return active.chosen.release.ownerRoute(active.env,active.cfg,phase,grantRef);
+}

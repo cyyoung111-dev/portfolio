@@ -1,0 +1,89 @@
+{
+  "schema": "COMMON_LINEAGE_CANDIDATE_V1",
+  "status": "UNINSTALLED",
+  "base": "45cebb6caa132a13f38c20dd638af4dd90c06404",
+  "assembly": "Load the shared canonical reference/approved-calendar declarations from confirmed-portable-backup.gs.txt before the existing C15 writer, portable backup, owner and C46 candidate modules; load this overlay last. Native C46 requires COMMON_REFERENCE_CALENDAR_V1. Preserve historical installation manifests.",
+  "declarations": [
+    {
+      "name": "_commonJointWitnessShape734_",
+      "candidateSha": "fa459adde3a6d11e885e32eac6fd3837b0ab60b4b5b9472f8a92b5487e72f3c1"
+    },
+    {
+      "name": "_commonJointComponentProofSha734_",
+      "candidateSha": "fd16e768b4333fa11f3116a36d6afab350be2f92824ac1977a2de0087754b2f8"
+    },
+    {
+      "name": "_commonJointMidnightLineage734_",
+      "candidateSha": "533b5fdffeb112b2a7b3a05c7df043dfb516219e96ddd96c2883cbe8add0c71f"
+    },
+    {
+      "name": "_commonJointVerifyMidnightLineage734_",
+      "candidateSha": "a339057dfeaaf6a1c2bd76539a2728df8085ad5d4d31d129ca63ddbef05536f2"
+    },
+    {
+      "name": "_prepareJointScheduledCashCandidate734_",
+      "candidateSha": "aee254fa2a477a45f1197ebf5c76553d22a243640073a6d2ce0aa2faa4f74ee0"
+    },
+    {
+      "name": "_verifyExactDec17BackupArchive734_",
+      "candidateSha": "f84a29a92311492e0fae2c4a375a5ead881b3f32b89039291cca915375f15d4c"
+    },
+    {
+      "name": "_verifyJointCashBackupCloseout734_",
+      "candidateSha": "423c8f18c42f4433da89db29093a82475c209ed9d16d68321b76a60c8fc8a807"
+    },
+    {
+      "name": "_confirmedPortableEvidencePlan734_",
+      "candidateSha": "ea7b9855ed410011b754608277bc7f2a1c202e924836d18ddceda9958ec4694a"
+    },
+    {
+      "name": "_writeConfirmedPortableEvidencePlan734_",
+      "candidateSha": "b37b6f046b8554baf488b29f7b7d688401c1f470f25bab214feaa1402ae7d22d"
+    },
+    {
+      "name": "_openConfirmedPortableEvidence734_",
+      "candidateSha": "8586c35103881b9fa8bd4c1769a26b9c0d416481fe841541dada3c960d8735ff"
+    },
+    {
+      "name": "_runConfirmedPortableEvidenceBudgetedCycle734_",
+      "candidateSha": "4b4510f6e896f35a438527ca7c7b01ad6ac26e67c58fae8f107faed3f0d19fea"
+    },
+    {
+      "name": "_makeConfirmedInstalledOwnerPorts_",
+      "candidateSha": "6b376e5dbb3a19d5e4a990306653edf9e01186c446ea464e0ef3e1833c40cfd3"
+    },
+    {
+      "name": "_confirmedInstalledOwnerGasEnv734_",
+      "candidateSha": "9578af6ef78535e550b1241b6f7cf881762e881e708be4cd94792b59374dc787"
+    },
+    {
+      "name": "_c46JointComponentAudit734_",
+      "candidateSha": "6384a04535028c89ce037f9eb577ef87131de60707e1f3df55a32878fbc60ee9"
+    },
+    {
+      "name": "_makeC46CommonHistoricalVerifier734_",
+      "candidateSha": "ad8a78667ca6863d7e45def08859ac71a3e274e00e671d62fc9f4c17435ac6e8"
+    },
+    {
+      "name": "_makeC46LineageAudit734_",
+      "candidateSha": "2a15042b01b73f568f5f1b471941b1c69bf9ee7065d5d6e8f9f51668d57cf0e1"
+    },
+    {
+      "name": "_assertExactDec17PortableGraph734_",
+      "candidateSha": "393c8615cf6c2bd0ec5f7f77d27c84290b84c0447fec82cdb803f2006bc8d4e4"
+    }
+  ],
+  "liveVerificationRequired": true,
+  "requiredBaseDeclarations": [
+    {
+      "name": "_confirmedCanonicalEvidenceRefSet734_",
+      "candidateSha": "86939ba78ae516401351fccda79503c83ae834839c203f5be90389ca8b4bac5d",
+      "source": "confirmed-portable-backup.gs.txt"
+    },
+    {
+      "name": "_confirmedOwnerEvidenceTargets734_",
+      "candidateSha": "5762506b6f2f613052b9b82bec887e3adfac2ebacf33d642e0e31537165adca8",
+      "source": "confirmed-portable-backup.gs.txt"
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "baseCommit": "27ad41c41472ea651a2205ad2d64c8d7a755522c",
+  "scope": "C15_EXACT_DAY_SUPPLEMENT_734",
+  "installed": false,
+  "activation": false,
+  "source": "confirmed-c15-day-slots734.gs.txt",
+  "fileSha256": "4eb2b32c99ecccf62e4f576334e1340806d8172fa546539050b71885709f423a",
+  "declarations": [
+    {
+      "name": "_c15DaySlotBasis734_",
+      "before": null,
+      "after": "98e09d66a209f414855f43ca7d89d589a6c1889f7e2db15f275b31f6d1b1ed36"
+    },
+    {
+      "name": "_c15DaySlotCas734_",
+      "before": null,
+      "after": "d0a13daa61b6ace384963a4d462a4c9eb6da8563f5cedb522aa0d5da378375b3"
+    },
+    {
+      "name": "_prepareC15DaySlots734_",
+      "before": null,
+      "after": "30db92371757af28f133f3d6aac26c60e9a2c189dae67e6cbb440cd0da68fedc"
+    }
+  ],
+  "dependencies": [
+    {
+      "path": "confirmed-c15-market-valuation734.gs.txt",
+      "sha256": "f44c9407c93c2ca1869aed622643e81c0e0b191a7d78fe9b0e705d470b834860"
+    },
+    {
+      "path": "confirmed-c15-dependency734.gs.txt",
+      "sha256": "9c69c0bef534a73cad29c06c4af8962e0f54ef451b2640e72e428f04555b593e"
+    },
+    {
+      "path": "confirmed-c-process734-c15-owner.gs.txt",
+      "sha256": "92051a779aa96f2664c8aa08c5c2a0c63220b96e817432edcba0fe985c3e40f8"
+    },
+    {
+      "path": "confirmed-owner-fx-publication734.gs.txt",
+      "sha256": "245cab0a2ea77d453acafe3c28f0f3518d04d89344ee3e4f17eb9b3fc93f11b2"
+    },
+    {
+      "path": "confirmed-source-publication.gs.txt",
+      "sha256": "eef29263056b618a1d9215aacd6b6cc3b87f43da220b1bde37f5c9055ff2ddbc"
+    },
+    {
+      "path": "confirmed-input-manifest.gs.txt",
+      "sha256": "82a07fff2b7ac8e7b23f945c127296c8bd125f91c01d2c0efb0791ddd9764f66"
+    }
+  ]
+}

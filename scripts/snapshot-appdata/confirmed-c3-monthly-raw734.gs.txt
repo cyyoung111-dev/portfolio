@@ -1,0 +1,202 @@
+// C3 monthly RAW protocol — candidate, not installed.
+// The store/transport adapters must verify actual owner scope and existing
+// evidence. The module never registers a trigger or changes financial data.
+//
+// Immutable month segments are indexed by *source/effective date*, not the
+// receipt arrival clock. Common RAW objects remain content-addressed once.
+// Queue/checkpoint/audit pages are independent; no full historical scan.
+function _makeC3MonthlyRaw734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),fail=k=>{throw Error('C3_MONTH_RAW_'+k);},check=(v,k)=>{if(!v)fail(k);};
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const month=x=>typeof x==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(x);
+ const ref=x=>x&&hex(x.sha)&&typeof x.id==='string'&&x.id&&typeof x.name==='string'&&x.name;
+ const same=(a,b)=>c(a)===c(b);
+ check(cfg&&typeof cfg.epoch==='string'&&['hash','now','verifyCapture','admitSegment','quarantine','commitCapturePage','verifyCaptureClosure','dueIndex','readSegment','readProgress','peekFrontier',
+  'readObjectProof','verifyObjectVersion','readEvidenceNode','ensureExternalObject','commitNode','startAudit','readAuditPage','commitAuditPage','verifyRestore','commitRestore','invalidateObject','releaseClaim','claimSegment','assertClaim'].every(k=>typeof io[k]==='function'),'PORT');
+ const bounded=(x,n)=>Array.isArray(x)&&x.length<=n;
+ function register(captureRef){
+  // Existing source evidence adapter independently verifies dates, receipt,
+  // bytes, policy and archive identity. A caller's date label is not evidence.
+  const p=io.verifyCapture(captureRef);
+  check(p&&hex(p.captureSha)&&hex(p.archiveSha)&&hex(p.pageSha)&&Number.isSafeInteger(p.pageIndex)&&Number.isSafeInteger(p.pageCount)&&p.pageIndex>=0&&p.pageIndex<p.pageCount&&bounded(p.items,240)&&p.items.length>0,'CAPTURE');
+  const buckets=new Map(),unclassified=[];
+  for(const item of p.items){
+   check(item&&ref(item.root)&&hex(item.receiptSha)&&Array.isArray(item.dates)&&item.dates.every(day)&&new Set(item.dates).size===item.dates.length,'ITEM');
+   if(!item.dates.length){
+    // A timeless approval/metadata node is a shared dependency only if
+    // independently classified as such; never infer a month from arrival.
+    if(item.shared===true){
+     const key='SHARED';if(!buckets.has(key))buckets.set(key,new Map());
+     const entry={root:item.root,receiptSha:item.receiptSha,dates:[],shared:true};
+     buckets.get(key).set(h(entry),entry);
+    }else unclassified.push({root:item.root,receiptSha:item.receiptSha});
+    continue;
+   }
+   const byMonth=new Map();
+   for(const date of item.dates.slice().sort()){
+    const m=date.slice(0,7);if(!byMonth.has(m))byMonth.set(m,[]);byMonth.get(m).push(date);
+   }
+   for(const [m,dates] of byMonth){
+    if(!buckets.has(m))buckets.set(m,new Map());
+    const entry={root:item.root,receiptSha:item.receiptSha,dates,shared:false};
+    buckets.get(m).set(h(entry),entry);
+   }
+  }
+  if(unclassified.length)check(io.quarantine(p.captureSha,unclassified)===true,'QUARANTINE');
+  const result=[];
+  // Stable pages only from the incoming capture; no scan of old month roots.
+  for(const [m,entries] of [...buckets].sort((a,b)=>a[0].localeCompare(b[0]))){
+   const sorted=[...entries].sort((a,b)=>a[0].localeCompare(b[0])).map(x=>x[1]);
+   for(let i=0;i<sorted.length;i+=80){
+    const roots=sorted.slice(i,i+80),body={schema:'C3_RAW_MONTH_SEGMENT_734',epoch:cfg.epoch,month:m,roots};
+    const segment={...body,sha:h(body)};
+    // The port performs atomic exact immutable add + due-index enqueue.
+    // A duplicate segment is only accepted if its complete bytes match.
+    const r=io.admitSegment(segment);
+    check(r&&r.sha===segment.sha&&['ADMITTED','ALREADY_ADMITTED'].includes(r.outcome),'ADMISSION');
+    result.push({month:m,segmentSha:segment.sha,roots:roots.length,outcome:r.outcome});
+   }
+  }
+  const registered=io.commitCapturePage({captureSha:p.captureSha,archiveSha:p.archiveSha,pageSha:p.pageSha,pageIndex:p.pageIndex,pageCount:p.pageCount,segments:result.map(x=>x.segmentSha),unclassified:unclassified.length});
+  check(registered&&registered.verified===true&&typeof registered.enumerationComplete==='boolean','CAPTURE_PAGE');
+  // Segment identity excludes arrival timestamp/capture/financial archive.
+  // The capture page preserves their exact association. A changed financial
+  // generation alone can reuse the same verified RAW graph, not re-copy it.
+  // Enumeration complete does not mean any segment is restored.
+  return {segments:result,unclassified:unclassified.length,captureEnumerationComplete:registered.enumerationComplete,financialWrites:0};
+ }
+ function select(currentMonth,safeNow=io.now()){
+  check(month(currentMonth)&&Number.isSafeInteger(safeNow),'MONTH');
+  const due=io.dueIndex(safeNow,16,currentMonth);
+  check(bounded(due,16)&&due.every(x=>x&&hex(x.sha)&&(month(x.month)||x.month==='SHARED')&&
+   Number.isSafeInteger(x.due)&&x.due<=safeNow&&Number.isSafeInteger(x.createdAt)),'DUE_INDEX');
+  // At most two independent segments this wake: oldest debt, then current
+  // month when available. A new month never discards an unfinished old one.
+  const byAge=due.slice().sort((a,b)=>a.createdAt-b.createdAt||a.sha.localeCompare(b.sha));
+  const oldest=byAge[0],current=byAge.find(x=>x.month===currentMonth&&x.sha!==oldest?.sha);
+  return [oldest,current||byAge[1]].filter(Boolean).map(x=>x.sha);
+ }
+ function advance(segmentSha,limit,until){
+  check(hex(segmentSha)&&Number.isSafeInteger(limit)&&limit>0&&limit<=12&&Number.isSafeInteger(until)&&io.now()<until,'BUDGET');
+  const s=io.readSegment(segmentSha),{sha,...body}=s||{};
+  check(s&&sha===segmentSha&&h(body)===sha&&s.epoch===cfg.epoch&&(month(s.month)||s.month==='SHARED')&&bounded(s.roots,80)&&s.roots.length>0,'SEGMENT');
+  const claim=io.claimSegment(s.sha,until);
+  if(!claim)return {outcome:'BUSY',segmentSha,financialWrites:0};
+  let copies=0,reused=0,steps=0;const live=()=>io.now()<until&&io.assertClaim(claim,s.sha,until)===true;
+  const result=(outcome,extra={})=>({outcome,segmentSha,month:s.month,copies,reused,steps,financialWrites:0,...extra});
+  try{
+   let p=io.readProgress(s.sha);
+   check(p&&Number.isSafeInteger(p.revision)&&['COPY','AUDIT','RESTORE','VERIFIED'].includes(p.phase),'PROGRESS');
+   if(p.phase==='VERIFIED'){
+    if(p.auditDue!==true)return result('ALREADY_VERIFIED');
+    check(live()&&io.startAudit(s.sha,p.revision,claim)===true,'RENEW_AUDIT');p=io.readProgress(s.sha);
+   }
+   while(p.phase==='COPY'&&steps<limit&&live()){
+    const item=io.peekFrontier(s.sha,p.revision);
+    if(item===null){
+     check(io.startAudit(s.sha,p.revision,claim)===true,'AUDIT_START');
+     p=io.readProgress(s.sha);break;
+    }
+    check(ref(item.ref)&&hex(item.key),'FRONTIER');
+    let proof=io.readObjectProof(item.ref.sha);
+    if(proof&&io.verifyObjectVersion(proof,item.ref)===true){reused++;}
+    else{
+     const node=io.readEvidenceNode(item);
+     check(node&&same(node.ref,item.ref)&&node.validated===true&&bounded(node.edges,350)&&node.edges.every(ref),'NODE');
+     if(!live())return result('BUDGET_HELD');
+     // Adapter resolves the content-addressed external name, independently
+     // reads exact bytes and version, and resolves a lost create response.
+     // Do not issue a second blind external create.
+     proof=io.ensureExternalObject(node,claim);
+     check(proof&&hex(proof.objectSha)&&proof.objectSha===item.ref.sha&&io.verifyObjectVersion(proof,item.ref)===true,'EXTERNAL_READBACK');
+     copies++;
+    }
+    check(proof&&same(proof.original,item.ref)&&bounded(proof.edges,350)&&proof.edges.every(ref),'PROOF');
+    if(!live())return result('BUDGET_HELD');
+    // Atomic dequeue + add verified object/edges + reverse dependencies.
+    // Store adapters shard the visited/frontier records; no growing all-time
+    // JSON object. Cycles and duplicate refs are dedup by exact identity.
+    check(io.commitNode(s.sha,p.revision,item,proof,claim)===true,'CHECKPOINT');
+    steps++;p=io.readProgress(s.sha);
+   }
+   if(p.phase==='COPY')return result('PARTIAL');
+   if(p.phase==='AUDIT'&&live()){
+    const page=io.readAuditPage(s.sha,p.revision,80);
+    check(page&&bounded(page.objects,80)&&page.objects.every(x=>ref(x.original)&&hex(x.objectSha)&&x.objectSha===x.original.sha)&&
+     typeof page.done==='boolean'&&hex(page.witnessSha),'AUDIT_PAGE');
+    for(const proof of page.objects){
+     if(!live())return result('AUDIT_HELD');
+     if(io.verifyObjectVersion(proof,proof.original)!==true){
+      // All dependent captures, including earlier months, lose current
+      // restore proof. Never mark an incomplete capture as successful.
+      check(io.invalidateObject(proof.objectSha,claim)===true,'INVALIDATION');
+      return result('VERSION_DRIFT');
+     }
+    }
+    check(live()&&io.commitAuditPage(s.sha,p.revision,page,claim)===true,'AUDIT_CHECKPOINT');
+    p=io.readProgress(s.sha);
+   }
+   if(p.phase==='AUDIT')return result('AUDIT_PARTIAL');
+   if(p.phase==='RESTORE'&&live()){
+    // The adapter must prove exact capture closure, all external versions and
+    // independent RAW restore of this segment, not
+    // just an exhausted cursor. If a change token isn't available, perform
+    // independent bounded version-consistent restore before certification.
+    const proof=io.verifyRestore(s,p,claim,until);
+    if(!proof||proof.complete!==true||proof.readOnly!==true||proof.segmentSha!==s.sha||!hex(proof.receiptSha))
+      return result('RESTORE_PENDING');
+    check(live()&&io.commitRestore(s.sha,p.revision,proof,claim)===true,'RESTORE_COMMIT');
+    return result('RESTORED',{restoreVerified:true});
+   }
+   return result('BUDGET_HELD');
+  }finally{io.releaseClaim(claim);}
+ }
+ function verifyCaptureRestore(captureRef){
+  const p=io.verifyCapture(captureRef);
+  check(p&&hex(p.captureSha)&&hex(p.archiveSha),'CAPTURE');
+  // Separate lightweight proof of exact registered pages -> independently
+  // restored RAW segment receipts AND the independent finance archive receipt.
+  // Do not reread raw bytes just because the archive anchor changed.
+  const r=io.verifyCaptureClosure(p.captureSha,p.archiveSha);
+  if(!r||r.complete!==true||r.captureSha!==p.captureSha||r.archiveSha!==p.archiveSha||
+     r.enumerationComplete!==true||r.rawClosureVerified!==true||r.financialArchiveVerified!==true||
+     !hex(r.receiptSha))return {outcome:'CAPTURE_HELD',restoreVerified:false,financialWrites:0};
+  return {outcome:'CAPTURE_RESTORED',restoreVerified:true,receiptSha:r.receiptSha,financialWrites:0};
+ }
+ return Object.freeze({register,select,advance,verifyCaptureRestore});
+}
+
+// Bridge from the existing authenticated owner receipt schema. Read only the
+// small receipt/extract root; never scan or decode the associated RAW bytes
+// just to classify its month. Raw bytes are discovered by the existing graph
+// adapter (market-source-result -> retained raw references).
+function _c3ClassifyMonthlyRawRoot734_(env,cfg,root){
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const kind=_confirmedPortableEvidenceKind734_(cfg,root);
+ // RAW nodes inherit the exact dates from their verified parent receipt;
+ // direct unclassified RAW is quarantined, not assigned arrival month.
+ if(kind==='market-raw')return {root,receiptSha:root.sha,dates:[],shared:false};
+ const v=_readJointCashRecord734_(env,cfg,root,kind),shared=['market-source-plan','rolling-domestic-policy-734','rolling-domestic-calendar-review-734','rolling-domestic-plan-approval-734','rolling-domestic-activation-734','schedule-approval','rolling-kmb-policy','unattended-policy-734','joint-cash-policy-734','joint-year-end-policy-734','joint-rolling-retirement-734','dividend-monthly-policy'];
+ if(shared.includes(kind))return {root,receiptSha:root.sha,dates:[],shared:true};
+ let dates=[];
+ if(kind==='market-source-result'&&v.scope==='SOURCE_COLLECTION_ONLY'){
+  const job=v.job;
+  if(job?.kind==='CLOSE'&&day(job.date))dates=[job.date];
+  if(job?.kind==='NAV'&&day(job.from)&&day(job.to)&&job.from<=job.to){
+   // Group the evidence by its exact requested source scope, not by a claim
+   // that every requested date had a published NAV. Bound a receipt range;
+   // unrecognized/oversize ranges require reviewed extract classification.
+   const start=Date.parse(job.from+'T00:00:00Z'),finish=Date.parse(job.to+'T00:00:00Z');
+   if((finish-start)/86400000<31)for(let d=start;d<=finish;d+=86400000)dates.push(new Date(d).toISOString().slice(0,10));
+  }
+ }else if(kind==='market-source-replay'&&v.scope==='VERIFIED_RAW_REPLAY_ONLY'&&v.publicationAuthorized===false&&Array.isArray(v.extracts)&&v.extracts.length<=31&&v.extracts.every(e=>day(e.sourceDate)&&e.confirmed===true&&e.sourceEvidenceVerified===true)){
+  dates=v.extracts.map(e=>e.sourceDate);
+ }else if(kind==='market-date-extract'&&v.scope==='VERIFIED_RAW_REPLAY_EXTRACT_ONLY'&&v.publicationAuthorized===false&&day(v.extract?.sourceDate)&&v.extract.confirmed===true&&v.extract.sourceEvidenceVerified===true){
+  dates=[v.extract.sourceDate];
+ }else if(kind==='kmb-fx-source'&&v.scope==='KMB_MAR_SOURCE_ONLY'&&day(v.target)){
+  dates=[v.target];
+ }
+ // Unknown date/schema is not certified and is not silently discarded.
+ return {root,receiptSha:root.sha,dates:[...new Set(dates)].sort(),shared:false};
+}

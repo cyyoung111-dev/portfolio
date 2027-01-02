@@ -1,0 +1,92 @@
+// C4 independent physical RAW batching: content identity excludes arrival,
+// capture/work/approval IDs. Original exact bytes/representation and member
+// identity remain independently verifiable. No live storage or provider call.
+function _makeC4RawPack734_(io,cfg){
+ const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=_makeConfirmedCanonicalDayValidator_(),fail=k=>{throw Error('C4_RAW_PACK_'+k);},ok=(x,k)=>{if(!x)fail(k);};
+ ok(cfg&&typeof cfg.epoch==='string'&&Number.isSafeInteger(cfg.maxBytes)&&cfg.maxBytes>=8192&&cfg.maxBytes<=2000000&&
+  io&&['hash','bytes','verifyRaw','findVerifiedMember','verifyMember'].every(k=>typeof io[k]==='function'),'PORT');
+ function key(r){return c([r.provider,r.asset,r.sourceDate,r.effectiveDate,r.receiptSha]);}
+ function plan(records){
+  ok(Array.isArray(records)&&records.length<=240,'BATCH');
+  const byContent=new Map(),logical=new Map();
+  for(const r of records){
+   ok(r&&day(r.sourceDate)&&day(r.effectiveDate)&&typeof r.provider==='string'&&typeof r.asset==='string'&&
+    hex(r.receiptSha)&&hex(r.rawSha)&&['utf8','base64'].includes(r.encoding)&&typeof r.text==='string'&&
+    io.verifyRaw(r)===true,'RAW_PROOF');
+   const k=key(r),textSha=io.hash(r.text),content=c([r.encoding,r.rawSha,textSha]);
+   if(logical.has(k))ok(logical.get(k).content===content,'RECEIPT_COLLISION');
+   else logical.set(k,{record:{provider:r.provider,asset:r.asset,sourceDate:r.sourceDate,effectiveDate:r.effectiveDate,receiptSha:r.receiptSha},content});
+   const prior=byContent.get(content);
+   if(!prior)byContent.set(content,{encoding:r.encoding,rawSha:r.rawSha,textSha,text:r.text,month:r.sourceDate.slice(0,7),member:null});
+   else{ok(prior.text===r.text,'RAW_COLLISION');if(r.sourceDate.slice(0,7)<prior.month)prior.month=r.sourceDate.slice(0,7);}
+  }
+  const packs=[],buckets=new Map();
+  const order=[...byContent.values()].sort((a,b)=>a.month.localeCompare(b.month)||a.textSha.localeCompare(b.textSha)||a.rawSha.localeCompare(b.rawSha));
+  function fragments(x){
+   // Split exact text on Unicode code points; binary payload representation is
+   // base64 and independently checked against original binary digest by port.
+   // Fragment hash plus reconstructed text hash is checked on restore.
+   const limit=Math.floor(cfg.maxBytes/2);
+   if(io.bytes(x.text)<=limit)return [x.text];
+   const chars=Array.from(x.text),out=[];let from=0;
+   while(from<chars.length){
+    let lo=from+1,hi=Math.min(chars.length,from+limit),best=from;
+    while(lo<=hi){const mid=(lo+hi)>>1;if(io.bytes(chars.slice(from,mid).join(''))<=limit){best=mid;lo=mid+1;}else hi=mid-1;}
+    ok(best>from,'FRAGMENT_SIZE');out.push(chars.slice(from,best).join(''));from=best;
+   }return out;
+  }
+  const flush=(month,b)=>{
+   if(!b.items.length)return;
+   const body={schema:'C4_RAW_PACK_V1',month,items:b.items.map(z=>z.item)},envelope={epoch:cfg.epoch,kind:'rawPack',body},sha=h(envelope);
+   ok(io.bytes(c(envelope))<=cfg.maxBytes,'PACK_SIZE');
+   const r={kind:'rawPack',sha};packs.push({ref:r,envelope});
+   b.items.forEach((z,index)=>z.member.parts.push({ref:r,index,ordinal:z.item.ordinal,partSha:z.item.partSha}));b.items=[];b.size=b.base;
+  };
+  for(const x of order){
+   const old=io.findVerifiedMember({encoding:x.encoding,rawSha:x.rawSha,textSha:x.textSha});
+   if(old&&io.verifyMember(old,x)===true){x.member=old;continue;}
+   const member={encoding:x.encoding,rawSha:x.rawSha,textSha:x.textSha,parts:[]};x.member=member;
+   const parts=fragments(x),empty=io.bytes(c({epoch:cfg.epoch,kind:'rawPack',body:{schema:'C4_RAW_PACK_V1',month:x.month,items:[]}}));
+   const b=buckets.get(x.month)||{items:[],base:empty,size:empty};buckets.set(x.month,b);
+   for(let ordinal=0;ordinal<parts.length;ordinal++){
+    const text=parts[ordinal],item={encoding:x.encoding,rawSha:x.rawSha,textSha:x.textSha,ordinal,total:parts.length,partSha:io.hash(text),text};
+    // Canonical array bytes are the sum of the serialized item bytes and
+    // ASCII commas; avoid reserializing the entire growing pack per item.
+    const size=io.bytes(c(item));
+    if(b.size+size+(b.items.length?1:0)>cfg.maxBytes)flush(x.month,b);
+    ok(b.size+size+(b.items.length?1:0)<=cfg.maxBytes,'PACK_SIZE');
+    b.size+=size+(b.items.length?1:0);b.items.push({item,member});
+   }
+  }
+  for(const [m,b] of buckets)flush(m,b);
+  const bindings=[...logical.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([k,x])=>({key:k,record:x.record,member:byContent.get(x.content).member}));
+  const manifest={schema:'C4_RAW_RECEIPT_SET_V1',bindings};
+  const refs=[...new Map(bindings.flatMap(x=>x.member.parts.map(p=>p.ref)).map(r=>[r.sha,r])).values()];
+  return {packs,manifest,manifestSha:h(manifest),refs,candidate:true};
+ }
+ // A receipt set may refer to the same exact physical pack many times.
+ // Verify its canonical whole hash once in this reader, then keep a private
+ // snapshot of fragment fields; the caller cannot mutate the verified copy.
+ function memberReader(read){
+  const packs=new Map();
+  function load(r){
+   if(packs.has(r.sha))return packs.get(r.sha);
+   const x=read(r);ok(x&&x.epoch===cfg.epoch&&x.kind==='rawPack'&&h(x)===r.sha&&x.body?.schema==='C4_RAW_PACK_V1'&&Array.isArray(x.body.items),'PACK_HASH');
+   const items=x.body.items.map(z=>({encoding:z.encoding,rawSha:z.rawSha,textSha:z.textSha,ordinal:z.ordinal,total:z.total,partSha:z.partSha,text:z.text}));
+   packs.set(r.sha,items);return items;
+  }
+  return member=>{
+   ok(member&&hex(member.rawSha)&&hex(member.textSha)&&Array.isArray(member.parts)&&member.parts.length,'MEMBER');
+   const items=member.parts.slice().sort((a,b)=>a.ordinal-b.ordinal).map((p,i)=>{
+    ok(p.ordinal===i&&p.ref.kind==='rawPack','MEMBER_ORDER');
+    const z=load(p.ref)[p.index];ok(z&&z.ordinal===i&&z.total===member.parts.length&&z.encoding===member.encoding&&z.rawSha===member.rawSha&&z.textSha===member.textSha&&
+     z.partSha===p.partSha&&io.hash(z.text)===z.partSha,'FRAGMENT');return z.text;
+   });
+   const text=items.join('');ok(io.hash(text)===member.textSha&&io.verifyRaw({...member,text})===true,'RAW_RESTORE');
+   return {encoding:member.encoding,rawSha:member.rawSha,textSha:member.textSha,text,readOnly:true};
+  };
+ }
+ function restoreMember(member,read){return memberReader(read)(member);}
+ return {plan,restoreMember,memberReader};
+}

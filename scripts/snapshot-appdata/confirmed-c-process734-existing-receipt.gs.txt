@@ -1,0 +1,68 @@
+// Read-only C candidate bridge to the original exact domestic market spec,
+// receipts and replay objects. No provider, creation, policy change or Writer.
+function _makeConfirmedC734ExistingReceipt_(cfg,env,prior,consumerSha){
+ const fail=x=>{throw Error('C734_EXISTING_'+x);},c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b);
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const deny=()=>fail('READ_ONLY'),safe=(outcome,extra={})=>({outcome,...extra,financialWrite:false,publicationAuthorized:false,providerCallAuthorized:false});
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||!hex(consumerSha)||['get','readAppData','find','hash','now','projectId'].some(k=>typeof env?.[k]!=='function')||env.projectId()!==cfg.projectId)fail('CONFIG');
+ const root='confirmed_install_'+cfg.epoch+'_',frozen=JSON.parse(c(prior)),source=_confirmedInputManifest_(frozen,env.hash).source;
+ function probe(job,expectedSource){
+  if(!job||!day(job.date)||!hex(job.planSha)||!same(source,expectedSource))return safe('INPUT_HELD');
+  if(!['KRX','F00001','F00002'].includes(job.lane))return safe('SEPARATE_SOURCE_ADAPTER_REQUIRED');
+  const pins=new Map(),cache=new Map();
+  const ro={...env,set:deny,remove:deny,create:deny,get(k){
+   const v=env.get(k);if(pins.has(k)&&pins.get(k)!==v)fail('POINTER_DRIFT');pins.set(k,v);return v;
+  },readAppData(ref){
+   const k=c(ref);if(!cache.has(k)){const raw=env.readAppData(ref);
+    if(!raw||raw.name!==ref.name||typeof raw.text!=='string'||env.hash(raw.text)!==ref.sha)fail('DIGEST');
+    cache.set(k,{name:raw.name,text:raw.text});}
+   return {...cache.get(k)};
+  }};
+  const get=k=>JSON.parse(ro.get(root+k)||'null');
+  const active=_readActiveRollingDomesticPlan734_(ro,cfg,consumerSha);
+  if(!active?.eligible||active.planRef.sha!==job.planSha)return safe('PLAN_HELD');
+  const close=job.lane==='KRX',plan=active.plan;
+  const planned=plan.jobs.filter(j=>j.runDayStatus==='OPEN'&&(close?
+   j.kind==='CLOSE'&&j.targetDate===job.date&&j.runDate===job.date&&j.handler==='runDailyPortfolioClose1900':
+   j.kind==='NAV'&&j.code===job.lane&&j.from===job.date&&j.to===job.date&&j.handler==='runPortfolioMorningKrxBackfill0845'));
+  if(planned.length!==1)return safe('EXACT_JOB_HELD');
+  const j=planned[0],provider=close?'NH_REGULAR_CLOSE':job.lane==='F00001'?'HANWHA_2045_CRPE':'KB_VALUE_ST';
+  if(job.provider!==provider||(!close&&(!Array.isArray(j.closed)||j.closed.includes(job.date))))return safe('PROVIDER_HELD');
+  const codes=close?_independentDomesticCloseCodes734_(frozen,job.date):null;
+  if(close&&(!codes.length||new Set(codes).size!==codes.length||j.session?.date!==job.date||j.session?.verified!==true||
+    j.session?.status!=='OPEN'||j.session?.market!=='KRX'||!hex(j.session.evidenceSha)||!hex(j.nhContractSha)||j.nhUnadjustedReviewed!==true))return safe('SESSION_HELD');
+  const spec=close?{kind:'CLOSE',date:job.date,codes,sessionSha:j.session.evidenceSha,nhContractSha:j.nhContractSha}:
+   {kind:'NAV',code:job.lane,from:job.date,to:job.date};
+  // Stable production identity does not contain the plan SHA. Different plan
+  // or financial source means replay/rebind, not another provider request.
+  const sourceJobSha=env.hash(c(spec)),receiptRef=get('market_source_'+sourceJobSha);
+  const held=(outcome,extra={})=>safe(outcome,{sourceJobSha,...extra});
+  if(!receiptRef)return held('NO_CURRENT_RECEIPT');
+  const record=_readJointCashRecord734_(ro,cfg,receiptRef,'market-source-result');
+  if(record.scope!=='SOURCE_COLLECTION_ONLY'||record.confirmed!==false||record.sourceEvidenceVerified!==false||
+     record.jobSha!==sourceJobSha||!same(record.job,spec)||!Number.isSafeInteger(record.observedAt)||record.observedAt>env.now())fail('RECEIPT');
+  if(record.outcome!=='SOURCE_ONLY')return held('EXISTING_NEGATIVE_RECEIPT',{receiptSha:receiptRef.sha,status:record.outcome});
+  if(record.planSha!==active.planRef.sha||!same(record.source,source))return held('RETAINED_REPLAY_REQUIRED',{receiptSha:receiptRef.sha});
+  const replayRef=get('market_replay_'+sourceJobSha);
+  if(!replayRef)return held('RETAINED_REPLAY_REQUIRED',{receiptSha:receiptRef.sha});
+  const replay=_readJointCashRecord734_(ro,cfg,replayRef,'market-source-replay');
+  if(replay.jobSha!==sourceJobSha||replay.receiptSha!==receiptRef.sha||!same(replay.source,source))return held('RETAINED_REPLAY_REQUIRED',{receiptSha:receiptRef.sha});
+  const refs=_ownerIssueMarketDateExtracts734_(ro,cfg,replayRef,source);
+  const exact=refs.filter(x=>x.sourceDate===job.date&&x.kind===(close?'closingPrices':'nav'));
+  if(exact.length!==1)return held('EXACT_EXTRACT_HELD',{receiptSha:receiptRef.sha});
+  const reader=_makeVerifiedScheduledMarketExtractReader734_(ro,cfg,source);
+  const binding=reader.readRollingBinding(exact[0].ref),e=binding.extract;
+  if(binding.planSha!==job.planSha||binding.jobSha!==sourceJobSha||binding.sourceReceiptSha!==receiptRef.sha||
+     binding.handler!==j.handler||e.sourceDate!==job.date||e.provider!==provider||
+     (!close&&(binding.providerClass!==(job.lane==='F00001'?'008942':'KR5223AQ0185')||e.rows.some(r=>r[1]!==job.lane))))fail('EXTRACT');
+  if(close&&e.rollingUnchanged!==true&&!_jointDomesticCloseCoverage734_(frozen,job.date,codes,e,record.result))fail('COVERAGE');
+  if(e.rollingUnchanged===true)_verifyRollingUnchangedExtract734_(frozen,binding,env.hash);
+  const snapshot=[...pins];
+  const recheck=()=>env.now()<active.expiresAt&&snapshot.every(([k,v])=>env.get(k)===v);
+  if(!reader.stillCurrent()||!recheck())fail('POINTER_DRIFT');
+  return held('EXISTING_REPLAY_VERIFIED',{receiptSha:receiptRef.sha,rawSha:e.rawSha,replaySha:replayRef.sha,
+   source,observedAt:record.observedAt,proofSha:env.hash(c([sourceJobSha,receiptRef.sha,replayRef.sha,exact[0].ref.sha,source,job.planSha])),recheck});
+ }
+ return Object.freeze({probe});
+}

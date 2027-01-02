@@ -1,0 +1,235 @@
+// C-form: calculate exact-source *unpublished preview* before the existing
+// end-of-day seal. The original scheduled publication/approval remains intact.
+// No real Writer, source receipt creation, policy update or backup mutation.
+function _makeConfirmedC734EarlyPreview_(cfg,io,readers){
+ const fail=x=>{throw Error('C734_EARLY_'+x);};
+ const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),clone=v=>JSON.parse(c(v));
+ const hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const int=Number.isSafeInteger,day=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&
+  Number.isFinite(Date.parse(x+'T00:00:00Z'))&&new Date(x+'T00:00:00Z').toISOString().slice(0,10)===x;
+ const digest=v=>io.hash(c(v));
+ const result=(outcome,extra={})=>({outcome,...extra,financialWrite:false,publicationAuthorized:false,
+  committed:false,eodVerified:false});
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||!io||typeof io.readSnapshotDates!=='function'||!readers||
+    typeof readers.readDomestic!=='function'||typeof readers.readArtifacts!=='function'||typeof readers.recheck!=='function')fail('CONFIG');
+ function run(req){
+  // A single immutable shadow-policy read. The existing core still checks its
+  // digest, version pin, owner expiry, route, source fence and head each time.
+  const policy=io.readPolicy(),local={...io,readPolicy:()=>clone(policy)};
+  const core=_makeConfirmedCProcess734Candidate_(cfg,local),start=core.admission(req);
+  if(start.outcome!=='SHADOW_ADMISSION_VERIFIED')return result(start.outcome);
+  const before=io.readBundle(),manifest=_confirmedInputManifest_(before,io.hash),source=manifest.source,date=req.date;
+  if(!same(source,start.source))return result('INPUT_DRIFT');
+  const dates=io.readSnapshotDates();
+  if(!Array.isArray(dates)||!dates.every(day))fail('SNAPSHOTS');
+  // Later dates and retrospectively changed financial components need the
+  // existing historical-review route, not an early single-date shortcut.
+  if(dates.some(x=>x>date)||Object.values(before.inputs).some(x=>x.asOf>date))
+   return result('HISTORICAL_REVIEW_REQUIRED');
+  const specs=policy.body.required?.[date];
+  if(!Array.isArray(specs)||new Set(specs.map(x=>x?.lane)).size!==specs.length)fail('PLAN');
+  const byLane=new Map(specs.map(x=>[x.lane,x]));
+  for(const [lane,provider] of [['KRX','NH_REGULAR_CLOSE'],['F00001','HANWHA_2045_CRPE'],['F00002','KB_VALUE_ST']]){
+   const s=byLane.get(lane);if(s?.date!==date||s.provider!==provider||!hex(s.planSha))fail('PLAN_DOMESTIC');
+  }
+  const fxPlan=byLane.get('FX');
+  if(fxPlan?.date!==date||fxPlan.provider!=='KMB_MAR_2026'||!hex(fxPlan.planSha))fail('PLAN_FX');
+  // US target can be the corresponding prior US trading day, but it cannot
+  // be substituted by a carry-forward claim. Require an independently
+  // verified exact retained US source on the existing committed component.
+  let usRequired=!_confirmedNoUsCoverageRequired_(before.inputs),usComponent=null;
+  if(typeof readers.readUs!=='function'&&usRequired){
+   const s=byLane.get('US'),old=before.inputs.closingPrices;
+   if(!day(s?.date)||s.date>date||s.date!==old.marketDates.US||!hex(s.planSha)||!s.provider)
+    return result('US_COVERAGE_HELD');
+   const all=io.readEvidence(date,source);
+   const hits=Array.isArray(all)?all.filter(x=>x.lane==='US'):[];
+   const x=hits[0];
+   if(hits.length!==1||x.date!==s.date||x.provider!==s.provider||x.planSha!==s.planSha||
+      x.rawReadback!==true||x.replayVerified!==true||!hex(x.rawSha)||!hex(x.receiptSha)||!hex(x.replaySha)||
+      !int(x.observedAt)||x.observedAt<Date.parse(s.date+'T00:00:00+09:00')||x.observedAt>io.now()||
+      !int(x.replayedAt)||x.replayedAt<x.observedAt||x.replayedAt>io.now()||
+      !same(x.source,source)||x.componentSha!==old.contentSha)
+    return result('US_COVERAGE_HELD');
+  }
+  let domestic=readers.readDomestic(before,date);
+  if(cfg.marketCloseViewOnly===true&&typeof readers.readSameDayNav==='function'&&date===new Date(io.now()+32400000).toISOString().slice(0,10)&&domestic?.missing?.length){
+   const permitted=domestic.missing.every(m=>['F00001','F00002'].includes(m.kind)&&['WAITING_FOR_APPROVED_RUN_DATE','SOURCE_RECEIPT_MISSING'].includes(m.reason));
+   if(permitted){const exact=readers.readSameDayNav(before,date,domestic.missing.map(m=>m.kind));
+    if(exact?.outcome==='MARKET_INBOX_WITNESSES_READY'&&same(exact.source,source)&&exact.date===date&&exact.refs.length===domestic.missing.length&&
+       same(exact.refs.map(r=>r.kind).sort(),domestic.missing.map(m=>m.kind).sort()))domestic={...domestic,missing:[],refs:[...domestic.refs,...exact.refs],outcome:'DOMESTIC_EVIDENCE_READY'};
+   }
+  }
+  if(domestic?.date!==date||!same(domestic.source,source)||!Array.isArray(domestic.missing)||!Array.isArray(domestic.refs))fail('DOMESTIC');
+  if(domestic.missing.length)return result('SOURCE_HELD',{missing:clone(domestic.missing),fxInspected:false});
+  if(domestic.outcome!=='DOMESTIC_EVIDENCE_READY'||domestic.refs.length!==3||
+     new Set(domestic.refs.map(r=>r.kind)).size!==3||new Set(domestic.refs.map(r=>r.ref?.sha)).size!==3||
+     !['closingPrices','F00001','F00002'].every(k=>domestic.refs.some(r=>r.kind===k)))fail('DOMESTIC_COVERAGE');
+  const retained=readers.readArtifacts(before,date);
+  if(retained?.date!==date||!same(retained.source,source)||!Array.isArray(retained.missing))fail('FX_ARTIFACTS');
+  // The existing true reader verifies FX even before a nightly archive exists.
+  // Only its explicit missing-closeout statuses are irrelevant to a preview.
+  // A changed closeout baseline or missing FX remains a hold.
+  const held=retained.missing.filter(m=>!(['ledger','fundUnits','referenceData'].includes(m.kind)&&
+   ['AWAITING_VERIFIED_BACKUP','NO_VERIFIED_CLOSEOUT'].includes(m.reason)));
+  if(held.length)return result('SOURCE_HELD',{missing:clone(held),fxInspected:true});
+  // Read the independent US RAW only once the other exact source lanes are ready.
+  // Actual read-only US source adapter (when supplied) derives exact held
+  // population from the same calculator ledger reducer, then replays each
+  // independently pinned original. Never fall back to synthetic evidence
+  // when that explicit adapter is held.
+  if(typeof readers.readUs==='function'){
+   const u=readers.readUs(before,req,policy);
+   if(u?.outcome==='US_NO_HELD_POSITIONS'&&same(u.source,source)&&u.valuationDate===date&&u.heldCount===0)usRequired=false;
+   else{
+    const plan=byLane.get('US');
+    if(u?.outcome!=='US_COMPONENT_VERIFIED_SHADOW')return result(u?.outcome||'US_COVERAGE_HELD');
+    if(u.financialWrite!==false||u.publicationAuthorized!==false||!same(u.source,source)||u.valuationDate!==date||
+       u.requiredDate!==plan?.date||plan?.provider!=='NH_REGULAR_CLOSE'||u.planSha!==plan.planSha||
+       !day(u.effectiveFrom)||u.effectiveFrom>date||!hex(u.proofSha)||!Array.isArray(u.proofs)||u.heldCount!==u.proofs.length||
+       !u.heldCount||new Set(u.proofs.map(p=>p.code)).size!==u.heldCount||
+       !Array.isArray(u.data)||!Array.isArray(u.added)||typeof u.recheck!=='function'||!u.recheck())fail('US_COMPONENT');
+    usRequired=true;usComponent=u;
+   }
+  }
+  const data={},evidence={},proofs={};
+  for(const [kind,old] of Object.entries(before.inputs)){
+   const {data:rows,...meta}=old;data[kind]=clone(rows);evidence[kind]=clone(meta);
+  }
+  if(usComponent){
+   const old=data.closingPrices,u=usComponent;
+   if(!same(u.data.slice(0,old.length),old)||!same(u.data.slice(old.length),u.added)||
+      u.added.some(r=>!Array.isArray(r)||r.length!==6||r[0]!==u.requiredDate||r[5]!=='NH_US_CLOSE734'||
+        !u.proofs.some(p=>p.code===r[1]&&p.price===r[3]))||
+      u.proofs.some(p=>![p.receiptSha,p.rawSha,p.bindingSha].every(hex)))fail('US_APPEND');
+   data.closingPrices=clone(u.data);evidence.closingPrices.marketDates.US=u.requiredDate;
+   proofs.US={planSha:u.planSha,proofSha:u.proofSha,sourceDate:u.requiredDate,effectiveFrom:u.effectiveFrom,
+    sourceReceiptShas:u.proofs.map(p=>p.receiptSha),rawShas:u.proofs.map(p=>p.rawSha)};
+  }
+  for(const r of domestic.refs){
+   const component=r.kind==='closingPrices'?'closingPrices':'nav',lane=r.kind==='closingPrices'?'KRX':r.kind,plan=byLane.get(lane);
+   const inbox=r.evidenceMode==='SAME_DAY_MARKET_VIEW_WITNESS';
+   if(inbox&&(cfg.marketCloseViewOnly!==true||component!=='nav'||typeof readers.verifySameDayNav!=='function'||readers.verifySameDayNav(before,date,r)!==true))fail('INBOX_WITNESS');
+   if(!hex(r.ref?.sha)||(!inbox&&(!hex(r.receiptRef?.sha)||!hex(r.replayRef?.sha)))||inbox&&(r.receiptRef!==undefined||r.replayRef!==undefined)||r.planRef?.sha!==plan.planSha||
+      !hex(r.rawSha)||!hex(r.rowsSha)||!Array.isArray(r.rows)||digest(r.rows)!==r.rowsSha||
+      (r.rows.length===0)!==(r.unchanged===true)||!int(r.observedAt)||r.observedAt>io.now()||
+      r.observedAt<Date.parse(date+'T00:00:00+09:00'))fail('EXTRACT');
+   if(r.sourceRebinding)return result('HISTORICAL_REVIEW_REQUIRED');
+   const rows=data[component],key=x=>c(component==='nav'?[x[0],x[1],x[4],x[8]]:[x[0],x[1]]);
+   const existing=new Map(),seen=new Set();
+   for(const old of rows){const k=key(old);if(existing.has(k))fail('PRIOR_DUPLICATE');existing.set(k,old);}
+   for(const x of r.rows){
+    if(!Array.isArray(x)||x[0]!==date||x.length!==(component==='nav'?9:6)||
+       !data.referenceData.codeRows.some(y=>y[0]===x[1]&&y[1]===x[2])||
+       typeof x[3]!=='number'||!Number.isFinite(x[3])||x[3]<=0||
+       (component==='nav'?(x[1]!==lane||x[4]!==date||x[8]!==plan.provider):x[5]!=='NH_CLOSE'))fail('ROW_SCOPE');
+    const k=key(x);if(seen.has(k))fail('DUPLICATE_ROW');seen.add(k);
+    // A provider correction is never an implicit replacement.
+    if(existing.has(k))fail('EXISTING_ROW_REQUIRES_REPLAY_OR_CORRECTION');
+    rows.push(clone(x));existing.set(k,x);
+   }
+   if(r.unchanged===true){
+    if(component==='nav'&&!rows.some(x=>x[0]===date&&x[1]===lane&&x[4]===date&&x[8]===plan.provider))
+     return result('SOURCE_HELD',{missing:[{kind:lane,reason:'EXACT_UNCHANGED_ROW_ABSENT'}]});
+    if(component==='closingPrices'&&evidence.closingPrices.marketDates.KRX!==date)
+     return result('SOURCE_HELD',{missing:[{kind:lane,reason:'EXACT_UNCHANGED_DATE_ABSENT'}]});
+   }
+   proofs[lane]={refSha:r.ref.sha,...(inbox?{witnessSha:r.witnessSha,evidenceMode:r.evidenceMode}:{receiptSha:r.receiptRef.sha,replaySha:r.replayRef.sha}),rawSha:r.rawSha,rowsSha:r.rowsSha,planSha:r.planRef.sha,observedAt:r.observedAt};
+  }
+  const domesticCodes=_independentDomesticCloseCodes734_(before,date);
+  if(!domesticCodes.length||new Set(domesticCodes).size!==domesticCodes.length||domesticCodes.some(code=>
+     data.closingPrices.filter(r=>r[0]===date&&r[1]===code&&['NH_CLOSE','KRX'].includes(r[5])).length!==1))
+   return result('SOURCE_HELD',{missing:[{kind:'KRX',reason:'EXACT_DOMESTIC_POPULATION_MISSING'}]});
+  evidence.closingPrices.marketDates.KRX=date;
+  const fx=retained.components?.fx,oldFx=before.inputs.fx,fp=fx?.proof,observation=fx?.observation;
+  if(!fx||!Array.isArray(fx.data)||!hex(fp?.retainedFxRef?.sha)||!same(fp.data,fx.data)||fp.targetDate!==date||
+     !same(fp.historicalSource,source)||fp.evidence?.marketDates?.FX!==date||
+     observation?.policySha!==fxPlan.planSha||!hex(observation.rawSha)||fx.rawSha!==observation.rawSha||!int(observation.observedAt)||observation.observedAt>io.now()||
+     observation.observedAt<Date.parse(date+'T00:00:00+09:00'))return result('SOURCE_HELD',{missing:[{kind:'fx',reason:'EXACT_FX_PROOF_REQUIRED'}]});
+  // A change of FX origin requires the existing separately reviewed archive
+  // transition. This preview never generalizes or alters that path.
+  if(fp.originTransition||fp.evidence.origin!==oldFx.origin)return result('SOURCE_HELD',{missing:[{kind:'fx',reason:'FX_ORIGIN_REVIEW_REQUIRED'}]});
+  const added=fx.data.slice(oldFx.data.length);
+  if(!same(fx.data.slice(0,oldFx.data.length),oldFx.data)||added.length>1||
+     added.some(x=>x[0]!==date||x[1]!=='USD'||x[3]!=='KMB'||x[4]!=='MAR_2026'||typeof x[2]!=='number'||!Number.isFinite(x[2])||x[2]<=0)||
+     fx.status!==(added.length?'CHANGED_VERIFIED':'UNCHANGED_VERIFIED')||
+     (!added.length&&(oldFx.marketDates.FX!==date||!oldFx.data.some(x=>x[0]===date&&x[1]==='USD'))))fail('FX_ROWS');
+  data.fx=clone(fx.data);evidence.fx.marketDates.FX=date;
+  proofs.FX={receiptSha:fp.retainedFxRef.sha,rawSha:observation.rawSha,planSha:observation.policySha,observedAt:observation.observedAt};
+  // All six bytes come from the captured master or verified exact provider
+  // additions. These proof revisions describe a candidate, NOT a persisted
+  // source, published valuation, or final daily ledger completeness.
+  const changed=['nav','closingPrices','fx'].some(k=>!same(data[k],before.inputs[k].data)||!same(evidence[k].marketDates,before.inputs[k].marketDates));
+  if(!changed){
+   const current=core.admission(req);
+   if(readers.recheck(date,source)!==true||usComponent&&usComponent.recheck()!==true||current.outcome!=='SHADOW_ADMISSION_VERIFIED'||current.headSha!==start.headSha||!same(current.source,source))return result('PRECOMMIT_DRIFT');
+   return result('NO_SOURCE_CHANGE',{nextAction:'READBACK_OR_CALCULATE_CURRENT',source,key:_confirmedInputWorkKey_(cfg.epoch,'DAILY_CLOSE',date,source,io.hash)});
+  }
+  for(const [kind,rows] of Object.entries(data)){
+   const e=evidence[kind];e.asOf=date;e.contentSha=digest(rows);
+   if(['nav','closingPrices','fx'].includes(kind)&&!same(rows,before.inputs[kind].data))
+    e.revision='c734-shadow:'+digest({kind,date,source,headSha:start.headSha,proofs});
+  }
+  const prepared=_prepareConfirmedSourcePublication_(data,evidence,before,io.hash);
+  if(!same(prepared.expected,source)||prepared.source.sourceGeneration!==source.sourceGeneration+1||
+     !['ledger','fundUnits','referenceData'].every(k=>prepared.bundle.inputs[k].contentSha===before.inputs[k].contentSha))fail('PREVIEW_MANIFEST');
+  if(readers.recheck(date,source)!==true||usComponent&&usComponent.recheck()!==true)return result('SOURCE_POINTER_DRIFT');
+  const again=core.admission(req);
+  if(again.outcome!=='SHADOW_ADMISSION_VERIFIED'||again.headSha!==start.headSha||!same(again.source,source))return result('PRECOMMIT_DRIFT');
+  const nextManifest=_confirmedInputManifest_(prepared.bundle,io.hash);
+  const calc=io.calculate({date,kind:'DAILY_CLOSE',calculationVersion:prepared.bundle.calculationVersion,
+   manifest:nextManifest.manifest,inputs:data});
+  if(calc?.confirmed!==true||!Array.isArray(calc.rows)||!calc.rows.length||calc.rows.some(r=>r[0]!==date))fail('CALCULATION');
+  if(usRequired){
+   const usDate=byLane.get('US').date,codes=new Set(data.referenceData.codeRows.filter(r=>r[4]==='USD'&&['US','NYSE','NASDAQ','AMEX','ARCA'].includes(r[5])).map(r=>r[0]));
+   const held=calc.rows.filter(r=>codes.has(r[1]));
+   if(usComponent&&!same(held.map(r=>r[1]).sort(),usComponent.proofs.map(p=>p.code).sort()))return result('US_HOLDINGS_DRIFT');
+   // A component-level US market date alone is insufficient when one held
+   // instrument only has an older carry price. Verify every held US code.
+   for(const r of held){
+    const exact=data.closingPrices.filter(x=>x[0]===usDate&&x[1]===r[1]&&['NH_CLOSE','NH_US_CLOSE734'].includes(x[5]));
+    if(exact.length!==1)return result('US_COVERAGE_HELD');
+    if(usComponent){
+     const p=usComponent.proofs.find(p=>p.code===r[1]),fx=data.fx.filter(x=>x[0]===date&&x[1]==='USD');
+     if(!p||exact[0][3]!==p.price||fx.length!==1||r[7]!==Math.round(Math.round(p.price*fx[0][2])*r[3]))
+      return result('US_EVALUATION_MISMATCH');
+    }
+   }
+  }
+  if(readers.recheck(date,source)!==true||usComponent&&usComponent.recheck()!==true)return result('SOURCE_POINTER_DRIFT');
+  const final=core.admission(req);
+  if(final.outcome!=='SHADOW_ADMISSION_VERIFIED'||final.headSha!==start.headSha||!same(final.source,source))return result('PRECOMMIT_DRIFT');
+  return result(cfg.marketCloseViewOnly===true?'MARKET_VALUES_VERIFIED_CANDIDATE':'SOURCE_CONFIRMED_UNPUBLISHED_PREVIEW',{date,source,candidateSource:prepared.source,rowsSha:digest(calc.rows),
+   previewKey:digest(['C734_UNPUBLISHED_PREVIEW',date,source,prepared.source,start.headSha,proofs]),rows:clone(calc.rows),
+   candidateBundle:prepared.bundle,proofs,capturedHeadSha:start.headSha});
+ }
+ return Object.freeze({run});
+}
+
+// Concrete reader wiring for an already-reviewed existing rolling source
+// plan. It does not manufacture a legacy route/approval or weaken the
+// joint reader. A missing end-of-day closeout is handled only by the preview.
+function _makeC734EarlyReadersFromExisting_(cfg,env,backup,codec){
+ if(cfg?.mode!=='ISOLATED_CANDIDATE_ONLY'||!env||typeof env.now!=='function'||typeof env.get!=='function'||
+    typeof env.readAppData!=='function'||typeof env.hash!=='function'||typeof env.projectId!=='function')throw Error('C734_EARLY_READER_CONFIG');
+ const deny=()=>{throw Error('C734_EARLY_READER_READ_ONLY');};
+ const ro={...env,set:deny,remove:deny,create:deny};
+ const root='confirmed_install_'+cfg.epoch+'_',pins=new Map();let active=null,baseline=null;
+ const pin=(name)=>{const k=root+name,v=ro.get(k);if(pins.has(k)&&pins.get(k)!==v)throw Error('C734_EARLY_POINTER_DRIFT');pins.set(k,v);return v;};
+ function readDomestic(prior,date){
+  pins.clear();pin('joint_rolling_policy_refs');pin('joint_year_end_policy_ref');pin('market_source_plan_ref');
+  const policy=_jointYearEndPolicy734_(ro,cfg);
+  if(!policy?.rolling)return {outcome:'HELD',date,source:_confirmedInputManifest_(prior,ro.hash).source,
+   missing:[{kind:'plan',reason:'NO_REVIEWED_ROLLING_POLICY'}],refs:[]};
+  active=policy;baseline={date,source:_confirmedInputManifest_(prior,ro.hash).source};
+  const d=_readJointRollingDomesticCoverage734_(ro,cfg,prior,date,true,policy);
+  for(const r of d.refs){if(!/^[a-f0-9]{64}$/.test(r.jobSha||''))throw Error('C734_EARLY_JOB_PROOF');
+   if(_confirmedInputCanonical_(JSON.parse(pin('market_source_'+r.jobSha)||'null'))!==_confirmedInputCanonical_(r.receiptRef)||
+      _confirmedInputCanonical_(JSON.parse(pin('market_replay_'+r.jobSha)||'null'))!==_confirmedInputCanonical_(r.replayRef))throw Error('C734_EARLY_POINTER_DRIFT');}
+  return d;
+ }
+ return Object.freeze({readDomestic,readArtifacts(prior,date){
+   pin('joint_auto_kmb_'+date);const p=_readJointScheduledArtifacts734_(ro,cfg,prior,date,backup,codec);pin('joint_auto_kmb_'+date);return p;
+  },recheck(date,source){return !!active&&baseline?.date===date&&_confirmedInputCanonical_(source)===_confirmedInputCanonical_(baseline.source)&&
+   ro.now()<active.body.expiresAt&&[...pins].every(([k,v])=>ro.get(k)===v);}});
+}

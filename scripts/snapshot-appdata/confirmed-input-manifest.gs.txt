@@ -70,13 +70,46 @@ function _confirmedInputManifest_(bundle,hash){
   // explicitly instead of silently undoing an accepted device save.
   const latest=new Map();
   for(const e of journal)latest.set(_confirmedInputCanonical_([e.kind,e.rowKey]),e);
+  // Index only journal-referenced keys once per component. Preserve exact
+  // uniqueness and row hash validation without scanning all rows per receipt.
+  const wanted=new Map();
   for(const e of latest.values()){
-   const rows=bundle.inputs[e.kind].data;
+   if(!wanted.has(e.kind))wanted.set(e.kind,new Map());
+   wanted.get(e.kind).set(e.rowKey,{count:0,row:null});
+  }
+  for(const [kind,index] of wanted){
+   const rows=bundle.inputs[kind].data;
    if(!Array.isArray(rows))fail('MUTATION_ROW_DRIFT');
-   const hits=rows.filter(r=>Array.isArray(r)&&(e.kind==='ledger'?r[13]:_confirmedInputCanonical_([r[0],r[1],r[4],r[8]]))===e.rowKey);
-   if(hits.length!==1||hash(_confirmedInputCanonical_(hits[0]))!==e.rowSha)fail('MUTATION_ROW_DRIFT');
+   for(const r of rows){
+    if(!Array.isArray(r))continue;
+    const key=kind==='ledger'?r[13]:_confirmedInputCanonical_([r[0],r[1],r[4],r[8]]);
+    const hit=index.get(key);
+    if(hit){hit.count++;hit.row=r;}
+   }
+  }
+  for(const e of latest.values()){
+   const hit=wanted.get(e.kind).get(e.rowKey);
+   if(hit.count!==1||hash(_confirmedInputCanonical_(hit.row))!==e.rowSha)fail('MUTATION_ROW_DRIFT');
   }
   manifest.mutationJournalSha=hash(_confirmedInputCanonical_(journal));
+ }
+ const ref=bundle.inputs.referenceData.data;
+ if(Object.prototype.hasOwnProperty.call(ref,'registrationJournal734')){
+  const journal=ref.registrationJournal734,rows=ref.codeRows,seen=new Set((bundle.mutationJournal||[]).map(e=>e.eventId));let last=1;
+  if(!Array.isArray(journal)||!Array.isArray(rows))fail('REGISTRATION_JOURNAL');
+  const byCode=new Map();
+  for(const r of rows){
+   if(!Array.isArray(r)||r.length!==6||byCode.has(r[0]))fail('REGISTRATION_ROW_DRIFT');
+   byCode.set(r[0],r);
+  }
+  const codes=new Set();
+  for(const e of journal){
+   if(!keys(e,['eventId','payloadSha','generation','kind','rowKey','rowSha'])||!ident(e.eventId)||seen.has(e.eventId)||
+      e.kind!=='referenceData'||!hex(e.payloadSha)||!hex(e.rowSha)||typeof e.rowKey!=='string'||codes.has(e.rowKey)||
+      !Number.isSafeInteger(e.generation)||e.generation<=last||e.generation>bundle.generation)fail('REGISTRATION_JOURNAL');
+   const r=byCode.get(e.rowKey);if(!r||hash(_confirmedInputCanonical_(r))!==e.rowSha)fail('REGISTRATION_ROW_DRIFT');
+   codes.add(e.rowKey);seen.add(e.eventId);last=e.generation;
+  }
  }
  const manifestSha=hash(_confirmedInputCanonical_(manifest));
  if(!hex(manifestSha))fail('HASH_UNVERIFIED');
@@ -87,18 +120,29 @@ function _makeConfirmedInputSnapshotWriter_(io,cfg){
  if(!io||typeof io.readCommittedInputs!=='function'||typeof io.publish!=='function'||
     typeof io.lock!=='function'||typeof io.readState!=='function'||typeof io.hash!=='function')
     throw Error('CONFIRMED_INPUT_PORT_UNVERIFIED');
- function request(req,capture,lookup=false){
-  let captured=null;
+ function request(req,capture,lookup=false,withState=false,dashboard=false){
+  let captured=null,snapshot=null;
   function readSource(){
    // Capture data + provenance from ONE committed bundle under writer lock.
    // Recheck actual bytes, not just a mutable revision string.
+   if(dashboard&&typeof io.readVerifiedInputForDashboard==='function'){
+    const verified=io.readVerifiedInputForDashboard();
+    // Only the authority's explicitly detached, already validated bundle may
+    // bypass the redundant canonical deep copy. Older ports keep the copy.
+    const bundle=verified.freshBundle===true?verified.bundle:JSON.parse(_confirmedInputCanonical_(verified.bundle));
+    if(capture)captured={bundle,manifest:verified.manifest};
+    return verified.source;
+   }
    const bundle=JSON.parse(_confirmedInputCanonical_(io.readCommittedInputs()));
    const verified=_confirmedInputManifest_(bundle,io.hash);
    if(capture)captured={bundle,manifest:verified.manifest};
    return verified.source;
   }
   const gateway=_makeIndependentSnapshotWriter_({
-   hash:io.hash,lock:io.lock,readState:io.readState,readSource,
+   hash:io.hash,lock:io.lock,readState:withState?()=>{snapshot=io.readState();return snapshot;}:io.readState,readSource,
+   ...(dashboard&&typeof io.readVerifiedStateForDashboard==='function'?{
+    readVerifiedStateForDashboard:()=>io.readVerifiedStateForDashboard()
+   }:{}),
    publish(current,next,input){
     if(JSON.stringify(readSource())!==JSON.stringify(input))throw Error('CONFIRMED_INPUT_PRECOMMIT_DRIFT');
     // The underlying publisher must verify the same source pointer at commit.
@@ -107,14 +151,29 @@ function _makeConfirmedInputSnapshotWriter_(io,cfg){
    }
   },{...cfg,sourceMode:'CONFIRMED_INPUT_V1'});
   const result=lookup?gateway.lookupConfirmedJob(req):gateway.dispatch(req);
-  return capture?{head:result,...captured}:result;
+  return capture?{head:result,...captured,...(withState?{snapshot}:{})}:result;
  }
  return Object.freeze({
   capture(req){
    if(!req||req.action!=='read')throw Error('CONFIRMED_INPUT_READ_REQUIRED');
    return request(req,true);
   },
+  captureDashboard(req){
+   if(!req||req.action!=='read')throw Error('CONFIRMED_INPUT_READ_REQUIRED');
+   return request(req,true,false,false,true);
+  },
+  // Internal only: the same authenticated, validated read captures the
+  // journal under the writer gate lock, without another storage read.
+  captureState(req){
+   if(!req||req.action!=='read')throw Error('CONFIRMED_INPUT_READ_REQUIRED');
+   return request(req,true,false,true);
+  },
   dispatch(req){return request(req,false);},
+  // Return the same locked source capture used to authenticate the job lookup.
+  captureConfirmedJob(req){
+   const x=request(req,true,true);
+   return {...x,head:x.head.head,lookup:x.head};
+  },
   lookupConfirmedJob(req){return request(req,false,true);}
  });
 }
@@ -138,12 +197,21 @@ function _confirmedNoUsCoverageRequired_(inputs){
  const master=inputs?.referenceData?.data?.codeRows,ledger=inputs?.ledger?.data,prices=inputs?.closingPrices?.data;
  const nav=inputs?.nav?.data,units=inputs?.fundUnits?.data;
  if(![master,ledger,prices,nav,units].every(Array.isArray)||!master.length||!prices.length)return false;
- const known=new Map(),funds=new Set();
+ const known=new Map(),funds=new Set(),dormantUs=new Set();
+ const registration=inputs.referenceData.data.registrationJournal734;
+ const registered=new Set(Array.isArray(registration)?registration.map(e=>e?.rowKey):[]);
  const validCode=v=>typeof v==='string'&&/^[A-Z0-9]+(?:[.-][A-Z0-9]+)*$/.test(v);
  for(const r of nav){if(!Array.isArray(r)||r.length!==9||!validCode(r[1]))return false;funds.add(r[1]);}
  for(const r of units){if(!Array.isArray(r)||r.length!==6||!validCode(r[0]))return false;funds.add(r[0]);}
  for(const r of master){
-  if(!Array.isArray(r)||r.length!==6||!validCode(r[0])||known.has(r[0])||!['','KRW'].includes(r[4]))return false;
+  if(!Array.isArray(r)||r.length!==6||!validCode(r[0])||known.has(r[0])||dormantUs.has(r[0]))return false;
+  // Explicit owner registration may be dormant, with no US valuation input.
+  // The enclosing manifest checks the exact registered row and journal hash.
+  if(r[4]==='USD'&&r[5]==='US'&&/^[A-Z][A-Z0-9.-]{0,11}$/.test(r[0])&&
+     !/^F\d{5}$/.test(r[0])&&['주식','ETF'].includes(r[2])&&registered.has(r[0])&&!funds.has(r[0])){
+   dormantUs.add(r[0]);continue;
+  }
+  if(!['','KRW'].includes(r[4]))return false;
   if(r[5]==='KR')known.set(r[0],'KR');
   else if(r[5]==='OTHER'&&funds.has(r[0]))known.set(r[0],'FUND');
   else return false;
@@ -151,10 +219,11 @@ function _confirmedNoUsCoverageRequired_(inputs){
  const noForeign=v=>v===''||v===0;
  for(const r of ledger){
   if(!Array.isArray(r)||r.length!==14||!validCode(r[4])||!noForeign(r[11])||!noForeign(r[12]))return false;
-  if(!known.has(r[4])&&!(funds.has(r[4])&&r[7]==='펀드'))return false;
+  if(dormantUs.has(r[4])||(!known.has(r[4])&&!(funds.has(r[4])&&r[7]==='펀드')))return false;
  }
  for(const r of prices){
   if(!Array.isArray(r)||r.length!==6||!validCode(r[1]))return false;
+  if(dormantUs.has(r[1]))return false;
   if(known.get(r[1])==='KR')continue;
   if(!funds.has(r[1]))return false;
   if(['FUND_NAV','FUND_NAV_CARRY'].includes(r[5]))continue;
