@@ -44,7 +44,7 @@ function _c46TransferDates734_(required,terms,hash){
   if(s?.kind==='CLOSED'){
    // Reject internally contradictory market entries; do not infer a
    // closure when any named market is open/published/unverified.
-   ok(Object.values(s.markets??{}).every(m=>m?.date===d&&m.session==='CLOSED'),'CLOSED_CONFLICT');
+   ok(Object.values(s.markets??{}).length>0&&Object.values(s.markets).every(m=>m?.date===d&&m.session==='CLOSED'),'CLOSED_CONFLICT');
    closedDates.push({date:d,calendarSha:h(s),evidenceSha:rules.calendarEvidenceSha});
   }else dates.push(d);
  }
@@ -64,20 +64,23 @@ function _c46OwnerTransfer734_(action,request){
  const {basis,all}=epoch(),state=JSON.parse(all.portfolio_c46_operating_route_v1);
  const prior=JSON.parse(all[root+'c46_release_ref']),original=_readJointCashRecord734_(env,legacy,prior,'c46-release-734');
  const cfg={...original.config,scope:'C45_ISOLATED734'},store=_c46NativeRouteStore734_(cfg,basis.roles);
- const {proposal,locator,from,until,terms}=request;
+ const {proposal,locator,from,until}=request;
+ ok(!Object.prototype.hasOwnProperty.call(request,'terms'),'TERMS_CALLER_INPUT');
  const switching=!['PROPOSE','PREPARE'].includes(action);
- let archiveRef,restored,priorSeed=null,priorPreparation=null,cold,previous,copy;
+ let archiveRef,restored,priorSeed=null,priorPreparation=null,cold,previous,copy,terms,raws;
  if(switching){
   priorSeed=_readJointCashRecord734_(env,legacy,request.seedRef,'c46-seed-734');
   priorPreparation=_readJointCashRecord734_(env,legacy,priorSeed.ref,'c46-transfer-734');
   const b=priorPreparation.binding;
   ok(b?.scope==='PREPARE'&&priorPreparation.digest===h(b)&&c(b.locator)===c(locator)&&c(b.proposal)===c(proposal)&&
-    b.termsSha===h(terms)&&b.copy&&b.previousRoute,'ARCHIVE_PROOF');
+    b.derivedTerms?.schema==='C46_DERIVED_TERMS_V1'&&b.termsSha===h(b.derivedTerms)&&b.copy&&b.previousRoute,'ARCHIVE_PROOF');
+  terms=b.derivedTerms;ok(request.operatingUntil===undefined||request.operatingUntil===terms.policy.until,'TERMS_WINDOW');
   ok(_c46ColdRecover734_(cfg,proposal,locator,'VERSIONS_ONLY').versionsVerified===true,'COPY_VERSION');
   previous=b.previousRoute;copy=b.copy;
  }else{
   cold=_c46ColdRecover734_(cfg,proposal,locator,true);previous=cold.value.projection.body.history.prior;
   copy={headSha:h(cold.restored.head),snapshotDigest:cold.restored.snapshot.digest,archiveSha:cold.restored.archiveSha};
+  ({terms,raws}=_c46ProduceTerms734_(env,legacy,basis,cold,request,all));
  }
  ok(c(store.read())===c(state)&&!Object.keys(state.claims).length&&
    previous.mode==='LEGACY'&&previous.binding===null&&!previous.transferSha,'QUIET');
@@ -130,13 +133,13 @@ function _c46OwnerTransfer734_(action,request){
  const coverage=switching?null:_c46ColdCoverage734_(legacy,cfg,hash,cold.value,retention,env.listBackupCollectionReceipts(root));
  const binding={retention,copy,previousRoute:previous,scope:'PREPARE',from,until,ceiling:Math.min(basis.a.expiresAt,terms.policy.until),channelSha:h(channel),
   project:legacy.projectId,candidateSha:state.candidateSha,runtimeBodySha:proposal.runtimeBodySha,consumerSha:basis.a.consumerSha,
-  roles:state.roles,projectionSha:projection.sha,archiveRef,locator,proposal,termsSha:h(terms),prior,revision:previous.revision,dates,closedDates};
+  roles:state.roles,projectionSha:projection.sha,archiveRef,locator,proposal,termsSha:h(terms),derivedTerms:terms,prior,revision:previous.revision,dates,closedDates};
  const verify=(b,id,recordAt)=>_c46TransferReview734_(channel,b,id,recordAt??env.now(),hash,url=>{
   const response=UrlFetchApp.fetch(url,{method:'get',headers:{Accept:'application/vnd.github+json'},muteHttpExceptions:true,followRedirects:false});
   ok(response.getResponseCode()===200,'GITHUB_UNAVAILABLE');return JSON.parse(response.getContentText());
  });
  if(!['PROPOSE','PREPARE'].includes(action)){
-  return _c46TransferSwitch734_(action,request,{env,legacy,root,cfg,all,basis,state,store,verify,binding,policy,local,previous,priorSeed,priorPreparation});
+  return _c46TransferSwitch734_(action,{...request,terms},{env,legacy,root,cfg,all,basis,state,store,verify,binding,policy,local,previous,priorSeed,priorPreparation});
  }
  ok(mode==='LEGACY','ALREADY_STAGED');
  if(action==='PROPOSE')return verify(binding,null);
@@ -167,7 +170,7 @@ function _c46OwnerTransfer734_(action,request){
   verifyControlWrite:(p,e)=>e.role==='PREPARE'&&p.sha===h(terms.policy)&&live(),
   verifyAttemptWriter:deny,verifyAttemptClosed:deny,verifyObservationReceipt:deny,
   verifyRunPermit:deny,verifyRunClosed:deny,verifyCaptureIntentWriter:deny});
- const stage=_c46StageTransfer734_(cfg,io,ref,decision,terms,restored,projection);
+ const stage=_c46StageTransfer734_(cfg,io,ref,decision,terms,restored,projection,raws);
  stage.seed.archive.baseHead=_c46TransferAnchor734_(cfg,io,restored,decision,live);
  stage.seed.backupSha=h(stage.seed.archive);
  const prepared=_c46PrepareTransfer734_(cfg,{io,ref,decision,projection,terms,restored,coverage,live,stage});
@@ -190,7 +193,7 @@ function _c46OwnerTransfer734_(action,request){
 
 // No live index, activation, or finance capability in this builder. Only
 // content-addressed pages may be written under the exact PREPARE decision.
-function _c46StageTransfer734_(cfg,io,grant,decision,terms,restored,projection){
+function _c46StageTransfer734_(cfg,io,grant,decision,terms,restored,projection,raws=new Map()){
  const c=_confirmedInputCanonical_,h=v=>io.hash(c(v)),b=decision.binding;
  const ok=(v,k)=>{if(!v)throw Error('C46_SEED_'+k)};
  ok(b.scope==='PREPARE'&&decision.digest===h(b)&&b.projectionSha===h(projection.body)&&projection.sha===b.projectionSha&&
@@ -217,14 +220,35 @@ function _c46StageTransfer734_(cfg,io,grant,decision,terms,restored,projection){
   const q=_c46NativeQuote734_({hash:io.hash,hashBase64:digest64,now:io.now},v.origin,Utilities.base64Decode(replay.raw.text),r.observedAt);
   return q.rawSha===r.rawSha&&q.value===r.value&&r.rawSha===replay.raw.rawSha;
  };
- const idx=_makeC45IndexedState734_({...io,readRoot:()=>null,casRoot:()=>false,verifySeed:()=>false,verifySeedCarry},cfg);
+ const activeRaw=[];
+ const seedObservation=s=>{
+  const d=terms.days.find(x=>x.plan.date===s.date),r=d?.retained?.find(x=>x.asset===s.asset),v=raws.get(c([s.date,s.asset]));
+  if(!r)return null;
+  ok(v&&c(r)===c(Object.fromEntries(Object.entries(v).filter(([k])=>k!=='base64')))&&digest64(v.base64)===r.rawSha&&
+   r.source===s.source&&r.observedAt>=s.firstDue&&r.observedAt<=io.now(),'RETAINED_REPLAY');
+  const key=h([s.asset,s.source,s.sourceDate,s.classId,s.contractSha,s.calendarSha]);
+  const observation={source:s.source,asset:s.asset,date:s.date,sourceDate:s.sourceDate,key,contractSha:s.contractSha,calendarSha:s.calendarSha,
+   rawSha:r.rawSha,observedAt:r.observedAt,value:r.value,attemptId:h([r.receiptRef,r.jobSha]),planGeneration:1};
+  const codec=_makeC4RawPack734_({hash:io.hash,bytes:io.bytes,verifyRaw:x=>digest64(x.text)===x.rawSha,findVerifiedMember:()=>null,verifyMember:()=>false},
+   {epoch:cfg.epoch,maxBytes:cfg.maxBytes??2000000});
+  const pack=codec.plan([{provider:s.source,asset:s.asset,sourceDate:s.sourceDate,effectiveDate:s.date,receiptSha:h(observation),
+   rawSha:r.rawSha,encoding:'base64',text:v.base64}]);
+  function put(kind,body){
+   const text=c({epoch:cfg.epoch,kind,body}),ref={kind,sha:io.hash(text)},saved=io.ensureLocal(ref,text);
+   ok(saved.verified&&saved.text===text,'RETAINED_SAVE');return saved.ref;
+  }
+  const packs=pack.packs.map(p=>put('rawPack',p.envelope.body));
+  const proof=put('rawReceiptSet',{schema:'C45_RECEIPT_SET_V1',packs,receipts:[observation],manifest:pack.manifest,manifestSha:pack.manifestSha});
+  activeRaw.push(proof);return proof;
+ };
+ const idx=_makeC45IndexedState734_({...io,readRoot:()=>null,casRoot:()=>false,verifySeed:()=>false,verifySeedCarry,seedObservation},cfg);
  const months=idx.stageMonths(grant,terms.days.map(x=>x.plan));
  const pendingSha=h([projection.sha,handoff.groups,handoff.deferred,closedDates]),archive={locator:b.locator,archiveRef:b.archiveRef,
   retention:b.retention,decisionRef:grant,projectionSha:projection.sha,closedDates};
  const inputStamp=h({epoch:restored.head.epoch,ref:restored.head.input});
  const seed={schema:'C45_MIGRATION_V1',integration:'C46',months,requiredDates:dates,pendingSha,pendingCount:dates.length,
-  activeRawJobs:0,activeRawPending:0,activeValuationPending:dates.length,retainedRawJobs:[],rawCount:0,
-  rawSha:h(b.retention),backupSha:h(archive),financeSha:h(restored.bundle),displaySha:h(restored.snapshot),
+  activeRawJobs:activeRaw.length,activeRawPending:activeRaw.length,activeValuationPending:dates.length,retainedRawJobs:[],rawCount:activeRaw.length,
+  rawSha:h([b.retention,activeRaw]),backupSha:h(archive),financeSha:h(restored.bundle),displaySha:h(restored.snapshot),
   archive,pairSha:h([restored.archiveSha,projection.sha,pendingSha]),control:{
    inputStamp,policySha,lease:{refSha,policySha,until:grantBody.until,renewAt:grantBody.renewAt},
    queue:null,cursor:null,queueDue:Number.MAX_SAFE_INTEGER,nextPlanAt:terms.policy.from}};

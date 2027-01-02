@@ -20,13 +20,13 @@ function setup(){
   readAppData:r=>{calls.reads++;return files.get(r.id)}};
  const gas={Date:Clock,PropertiesService:{getScriptProperties:()=>props},ScriptApp:{getScriptId:env.projectId},LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
   Utilities:{newBlob:x=>({getBytes:()=>Buffer.from(x),getDataAsString:()=>Buffer.from(x).toString()}),base64Encode:b=>Buffer.from(b).toString('base64'),base64Decode:b=>Buffer.from(b,'base64'),
-   Charset:{UTF_8:1},DigestAlgorithm:{SHA_256:1},computeDigest:(k,t)=>Array.from(Buffer.from(hash(t),'hex'))},
+   Charset:{UTF_8:1},DigestAlgorithm:{SHA_256:1},computeDigest:(k,t)=>Array.from(Buffer.from(hash(typeof t==='string'?t:Buffer.from(t)),'hex'))},
   _snapshotGasOwnerTriggerInventory_:()=>['runConfirmedC15Dispatcher734','ownerRefreshSingleWriterClock734','runConfirmedPortableBackup2230'].map((handler,i)=>({handler,uid:Object.values(roles)[i],eventType:'CLOCK'}))};
  const x=vm.createContext(gas);
  for(const n of ['input-manifest','financial-calculator','input-authority','installation-entry','installed-owner-ports','source-publication',
   'c4-display734','c4-control734','c4-storage734','c4-backup734','c4-packed-runtime734','c4-raw-pack734','c4-checkpoint-calculator734',
   'c42-public-nav734','c42-changed-input734','c42-release-connection734','c45-autonomous-control734','c45-physical-connection734','c45-unified-process734',
-  'c46-common-lineage734','c46-independent-lanes734','c46-native734','c46-business734'])vm.runInContext(load('confirmed-'+n),x,{filename:n});
+  'c46-common-lineage734','c46-independent-lanes734','c46-native734','c46-business734','c46-terms-producer734'])vm.runInContext(load('confirmed-'+n),x,{filename:n});
  vm.runInContext(load('independent-writer-gate'),x);
  x._confirmedInstalledOwnerGasEnv734_=()=>env;
  const c=x._confirmedInputCanonical_,h=v=>hash(c(v));
@@ -82,8 +82,10 @@ function seeded(append=false,through=null,mixed=false,anchorDate='2026-12-29'){
   ledger.push([date,'buy','','Fund','F00001',1,1000,'펀드','',0,'','','','trade-fund']);
  }
  if(through){
-  codeRows.push(['F00001','Fund','펀드','','KRW','KRX']);
-  data.nav.push([prev,'F00001','Fund',1200,prev,1000,1200,'','HANWHA_2045_CRPE'],[through,'F00001','Fund',1200,prev,1000,1200,'','HANWHA_2045_CRPE']);
+  if(!codeRows.some(r=>r[0]==='F00001'))codeRows.push(['F00001','Fund','펀드','','KRW','KRX']);
+  data.nav.push([prev,'F00001','Fund',1200,prev,1000,1200,'','HANWHA_2045_CRPE']);
+  if(mixed)data.nav.push(['2026-12-29','F00001','Fund',1210,'2026-12-29',1000,1210,'','HANWHA_2045_CRPE'],['2026-12-30','F00001','Fund',1220,'2026-12-30',1000,1220,'','HANWHA_2045_CRPE']);
+  data.nav.push([through,'F00001','Fund',1200,prev,1000,1200,'','HANWHA_2045_CRPE']);
  }
  const schemas={ledger:'trade-rows-v2',nav:'fund-nav-rows-v1',fundUnits:'fund-unit-rows-v1',closingPrices:'price-history-rows-v1',fx:'fx-history-rows-v2',referenceData:'code-settings-v1'};
  const bundle={generation:1,calculationVersion:'gas-history-source-954fd4ae-r2',inputs:Object.fromEntries(Object.entries(data).map(([k,v])=>[k,
@@ -937,9 +939,9 @@ test('C46 owner epoch brackets renewal once and fences DRAIN against subsequent 
  const stale=scenario();stale.set('c15_change_epoch',3);assert.equal(stale.drain(stale.sample()),false)
 })
 
-for(const exercise of [true,false,'mixed'])test(exercise+' C46 owner transfer through compiled entry, review, prepare, release, rollback and callbacks',async()=>{
+for(const exercise of [true,false,'mixed','official'])test(exercise+' C46 owner transfer through compiled entry, review, prepare, release, rollback and callbacks',async()=>{
  const {commissionUnit}=await import('./confirmed-c46-commission734.mjs')
- const mixed=exercise==='mixed',f=fixedIdFixture(mixed?seeded(false,'2027-01-04',false,'2026-12-28'):seeded()),{x,c,h,env,db,legacy,cfg,base,now,terms,bundle}=f;
+ const official=exercise==='official',mixed=exercise==='mixed'||official,f=fixedIdFixture(mixed?seeded(false,'2027-01-04',true,'2026-12-28'):seeded()),{x,c,h,env,db,legacy,cfg,base,now,terms,bundle}=f;
  const required=mixed?['2026-12-29','2026-12-30','2026-12-31','2027-01-02','2027-01-03','2027-01-04']:[terms.days[0].plan.date];
  if(mixed){
   const original=terms.days[0],v=original.contracts[0],stamp=original.plan.inputStamp;
@@ -1023,10 +1025,65 @@ for(const exercise of [true,false,'mixed'])test(exercise+' C46 owner transfer th
  // read, but no verifyFinancialArchiveVersion method of its own.
  x.fixtureBackup={withVerifiedReadFence:fn=>fn(),readBackupPolicy:()=>({folderId:cfg.externalFolderId}),openExternalBackup:()=>({
   findFinancialArchive:()=>archive,read:()=>{archiveReads++;return {name:archive.name,version:archiveVersion,text:'{}'}}})}
+ // Simulate the already independently verified active legacy owner epoch,
+ // not a manually assembled C46 terms payload. Its exact source windows
+ // are historical evidence; the new release separately binds the proposal.
+ const activationRef=f.file('rolling-domestic-activation-734',{}),policyRef=f.file('rolling-domestic-policy-734',{}),approvalRef=f.file('c15-approval-734',{});
+ const dates=required,jobs=dates.flatMap((date,i)=>{
+  const closed=mixed&&[2,3,4].includes(i),session={date,market:'KRX',status:'OPEN',verified:true,evidenceSha:h(['session',date])};
+  return [{kind:'CLOSE',handler:'runDailyPortfolioClose1900',runDate:date,runDayStatus:closed?'CLOSED':'OPEN',targetDate:date,
+   calendarEvidenceSha:h(['calendar',date]),session,nhUnadjustedReviewed:true,nhContractSha:h('nh-contract')},
+   {kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',runDate:date,runDayStatus:mixed&&[3,4].includes(i)?'CLOSED':'UNVERIFIED',
+    calendarEvidenceSha:h(['nav-calendar',date])}];
+ });
+ // Dec 31 is KRX closed but a prior NAV collection is a real open run-day;
+ // it is not an exact Dec 31 fund valuation. A mixed held date survives.
+ if(mixed){
+  const j=jobs.find(j=>j.runDate===required[2]&&j.kind==='NAV');j.runDayStatus='OPEN';j.code='F00001';j.from=required[1];j.to=required[1];j.navCalendarEvidenceSha=h('nav-exact');
+  const k=jobs.find(j=>j.runDate===required[0]&&j.kind==='NAV');Object.assign(k,{runDayStatus:'OPEN',code:'F00001',from:required[0],to:required[0],
+   navCalendarEvidenceSha:h('nav-same-day'),sameDayObservation:true});
+ }
+ const oldPlanBody={ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',jobs,notBefore:Date.parse('2026-12-28T00:00:00+09:00'),expiresAt:now+900000,rollingApproval:{evidenceSha:h('reviewed-plan')}};
+ const legacyPlan=f.file('market-source-plan',oldPlanBody);
+ const windows=jobs.filter(j=>j.kind==='CLOSE'&&j.runDayStatus==='OPEN'&&(!mixed||j.runDate!==required[5])).map(j=>({
+  route:'C_MARKET_DATE',operation:'C_MARKET_DATE',sourceKind:'CLOSE',lane:j.handler,date:j.targetDate,runDay:j.runDate,
+  authorized:true,fullRole:false,planSha:legacyPlan.sha,earliest:Date.parse(j.runDate+'T16:00:00+09:00'),
+  deadline:Date.parse(j.runDate+'T19:00:00+09:00'),expiresAt:Date.parse(j.runDate+'T19:00:00+09:00'),costMs:5000,
+  jobSha:h([j,'job']),obligationSha:h([j,'obligation'])}));
+ if(mixed)for(const j of jobs.filter(j=>j.kind==='NAV'&&j.runDayStatus==='OPEN'))windows.push({
+  route:'C_MARKET_DATE',operation:'C_MARKET_DATE',sourceKind:'NAV',lane:j.handler,date:j.from,runDay:j.runDate,navCodes:[j.code],
+  authorized:true,fullRole:false,planSha:legacyPlan.sha,earliest:Date.parse(j.runDate+'T08:45:00+09:00'),
+  deadline:Date.parse(j.runDate+'T12:00:00+09:00'),expiresAt:Date.parse(j.runDate+'T12:00:00+09:00'),costMs:5000,
+  jobSha:h([j,'job']),obligationSha:h([j,'obligation'])});
+ windows.push({route:'C_JOINT_DATE',operation:'C_JOINT_DATE',authorized:true,fullRole:false,planSha:legacyPlan.sha,costMs:30000});
+ projection.body.history.work={tasks:windows};projection.sha=h(projection.body);
+ Object.assign(x.fixtureBasis.a,{ref:approvalRef,active:legacyPlan,activation:activationRef,policyRef,windows});
+ x.fixtureBasis.live={active:{eligible:true,planRef:legacyPlan,activationRef,policyRef,expiresAt:now+900000,
+  plan:oldPlanBody}};
+ if(mixed){
+  // Use the real old receipt reader, with only its pre-existing original
+  // replay boundary mocked. Native NH parser, raw envelope, exact SHA,
+  // capture timestamp, scope, source identity and C46 seed all execute.
+  const date=required[0],job=jobs.find(j=>j.runDate===date&&j.kind==='CLOSE'),spec={kind:'CLOSE',date,
+   codes:x._independentDomesticCloseCodes734_(bundle,date),sessionSha:job.session.evidenceSha,nhContractSha:job.nhContractSha};
+  const rawText=c({Output_0:[{bsop_date:'26/12/29',iem_cd:'005930',stck_clpr:'125'}]}),
+   rawSha=hash(rawText),observedAt=Date.parse(date+'T16:01:00+09:00');
+  const rawRef=f.file('market-raw',{base64:Buffer.from(rawText).toString('base64'),meta:{rawSha}});
+  const receiptRef=f.file('market-source-result',{scope:'SOURCE_COLLECTION_ONLY',confirmed:false,sourceEvidenceVerified:false,
+   outcome:'SOURCE_ONLY',job:spec,jobSha:h(spec),planSha:legacyPlan.sha,source,observedAt,result:{retained:[{provider:'NH_REGULAR_CLOSE',
+   scope:'005930',date,ref:c(rawRef),rawSha}]}});
+  db.set(prefix+'market_source_'+h(spec),c(receiptRef));
+  x._replayScheduledMarketResultAgainstAnchor734_=()=>({scope:'VERIFIED_RAW_REPLAY_ONLY',publicationAuthorized:false,
+   extracts:[{sourceDate:date,provider:'NH_REGULAR_CLOSE',rows:[[date,'005930',125]]}]});
+ }
+ db.set(prefix+'market_source_plan_ref',c(legacyPlan));
  const proposal={baselineSha:projection.sha,runtimeBodySha:projection.body.runtimeBodySha,consumerSha:h('old'),ceiling:now+900000}
- const req={proposal,locator:{sha:h('locator')},terms,from:now-10000,until:now+300000}
+ const req={proposal,locator:{sha:h('locator')},operatingUntil:now+600000,from:now-10000,until:now+300000}
  const transfer=(a,v=req)=>x._ownerC46Runtime734_().transfer(a,v)
- const p=transfer('PROPOSE');approve(201,p,5000)
+ const p=transfer('PROPOSE');assert.equal(p.binding.derivedTerms.schema,'C46_DERIVED_TERMS_V1');assert.equal(p.executionAuthorized,false);
+ assert.throws(()=>transfer('PROPOSE',{...req,terms}),/TERMS_CALLER_INPUT/);
+ assert.throws(()=>transfer('PROPOSE',{...req,operatingUntil:now+900001}),/PRODUCER_BASIS/);
+ if(mixed)assert.equal(p.binding.derivedTerms.days[0].retained.length,1);approve(201,p,5000)
  req.comment=201;comments.get(201).user.id=9
  assert.throws(()=>transfer('PREPARE'),/AUTHOR/);comments.get(201).user.id=8
  comments.get(201).body+=' '
@@ -1045,22 +1102,94 @@ for(const exercise of [true,false,'mixed'])test(exercise+' C46 owner transfer th
  assert.equal(transfer('ACTIVATE').status,'ACTIVE')
  assert.equal(transfer('ACTIVATE').status,'ACTIVE');
  assert.equal(archiveReads,priorBodyReads);assert.equal(x.fixtureColdReads.count,priorColdReads);assert.ok(archiveMeta>0);
+ let mailboxMedia=0,mailboxMetadata=0;
+ if(official){
+  const d=required[5],fileId='synthetic_mailbox_734',text=JSON.stringify({schema:'KOFIA_PUBLIC_DISCLOSURE_V1',captureType:'RENDERED_OFFICIAL_TABLE_ROWS',
+   sourceUrl:'https://dis.kofia.or.kr/websquare/index.jsp?w2xPath=/wq/fundann/DISFundStdPrcStut.xml&divisionId=MDIS01004002000000&serviceId=SDIS01004002000',
+   observedAt:new Date(now-60000).toISOString(),isin:'K55213C50702',shortCode:'C5070',
+   fundName:'한화 LIFEPLUS 적격TDF 2045 증권 투자신탁(주식혼합-재간접형) C-RPE(퇴직연금)',targetDate:d,
+   visibleRows:[['2027/01/04','1230'],['2026/12/30','1220'],['2026/12/29','1210'],['2026/12/28','1200']].map(([a,b])=>a+' '+b+' 0 100 50 0 0 0 0 0 K55213C50702')});
+  const box=Buffer.from(JSON.stringify({schema:'KOFIA_PUBLIC_DISCLOSURE_MAILBOX_V1',receipts:[{date:d,text,sha:hash(text)}]}));
+  db.set(prefix+'kofia_nav_receipt_mailbox_id',fileId);const prevFetch=x.UrlFetchApp.fetch;
+  x.UrlFetchApp.fetch=url=>{
+   if(!url.includes('/drive/v3/files/'+fileId))return prevFetch(url);
+   if(url.includes('alt=media')){mailboxMedia++;return {getResponseCode:()=>200,getContent:()=>Array.from(box)};}
+   mailboxMetadata++;return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({id:fileId,name:'Portfolio734-KOFIA-NAV-Inbox-v1.json',
+    mimeType:'application/json',ownedByMe:true,shared:false,trashed:false,spaces:['drive'],version:'1',size:String(box.length),sha256Checksum:hash(box)})};
+  };
+ }
  const run=role=>x._ownerC46Runtime734_().callback(role,{triggerUid:roles[role]},assert.fail)
  assert.equal(run('CONTROL').status,'INERT')
  if(exercise){
-  const a=run('DISPATCH'),b=run('BACKUP'),d=run('DISPATCH');assert.equal(a.status,'CONTROLLED');assert.equal(b.financial.status,'BACKED_UP');assert.equal(d.status,'CONTROLLED');
+  const a=run('DISPATCH'),b=run('BACKUP'),d=run('DISPATCH');assert.equal(a.status,'CONTROLLED');
+  if(mixed)assert.ok(['RESUME','BACKED_UP'].includes(b.financial.status));else assert.equal(b.financial.status,'BACKED_UP');assert.equal(d.status,'CONTROLLED');
   if(mixed){
    const rootIndex=JSON.parse(db.get(base+'index')),body=JSON.parse(f.client().readLocal(rootIndex.index)).body;
    const days=body.months.flatMap(m=>JSON.parse(f.client().readLocal(m.ref)).body.days.map(d=>JSON.parse(f.client().readLocal(d.ref)).body));
    assert.deepEqual(days.map(d=>d.date).sort(),[required[0],required[1],required[2],required[5]]);
    assert.equal(days.find(d=>d.date===required[2]).publicationHolds[0].state,'CLOSED');
-   assert.equal(days.find(d=>d.date===required[5]).publicationHolds[0].state,'UNVERIFIED');
-   assert.ok(days.filter(d=>d.publicationHolds?.length).every(d=>d.finance.status==='WAIT_UNTIL'&&d.valuation.status==='WAIT_UNTIL'&&d.items.length===0&&!d.noDemandProof));
+   assert.ok(days.find(d=>d.date===required[5]).publicationHolds.some(x=>x.asset==='005930'&&x.state==='NO_CONTRACT'));
+   if(!official)assert.ok(days.find(d=>d.date===required[5]).publicationHolds.some(x=>x.asset==='F00001'&&x.state==='UNVERIFIED'));
+   assert.equal(days.find(d=>d.date===required[0]).items[0].state,'VERIFIED');
+   assert.ok(days.filter(d=>d.publicationHolds?.length).every(d=>d.finance.status==='WAIT_UNTIL'&&d.valuation.status==='WAIT_UNTIL'&&!d.noDemandProof));
    assert.deepEqual(read('confirmed_input_v1_'+legacy.epoch+'_head'),head);
    assert.deepEqual(read(route).roles,roles);assert.equal(env.listBackupCollectionReceipts().length,38);
+   if(official){
+    const adopted=read(base+'control').calendarRef;assert.ok(adopted,JSON.stringify({mailboxMedia,mailboxMetadata,control:read(base+'control')}));
+    const successor=JSON.parse(f.client().readLocal(adopted)).body;
+    assert.equal(successor.changes.length,1);assert.equal(successor.changes[0].date,required[5]);
+    assert.ok(successor.changes[0].publicationRef);assert.equal(successor.rules.sessions.find(s=>s.date===required[5]).markets['NAV:F00001'].session,'PUBLISHED');
+    assert.ok(days.find(d=>d.date===required[5]).items.some(i=>i.spec.asset==='F00001'));
+    assert.equal(mailboxMedia,1);assert.equal(mailboxMetadata,2);assert.deepEqual(read('confirmed_input_v1_'+legacy.epoch+'_head'),head);
+    return;
+   }
+
+   const newer=JSON.parse(c(oldPlanBody)),j=newer.jobs.find(j=>j.runDate===required[5]&&j.kind==='NAV');
+   Object.assign(j,{runDayStatus:'OPEN',code:'F00001',from:required[5],to:required[5],navCalendarEvidenceSha:h('new official calendar'),sameDayObservation:true});
+   // An unrelated new source/asset and a purported closed-date reopen are
+   // outside the original approved rights; neither can become a query.
+   newer.jobs.push({...j,code:'F99999',navCalendarEvidenceSha:h('foreign source')});
+   newer.jobs.push({...j,runDate:required[3],from:required[3],to:required[3],navCalendarEvidenceSha:h('closed date conflict')});
+   const newPlanRef=f.file('market-source-plan',newer),newActivationRef=f.file('rolling-domestic-activation-734',{newPlanRef});
+   db.set(prefix+'market_source_plan_ref',c(newPlanRef));
+   let calendarReads=0;
+   x._readActiveRollingDomesticPlan734_=()=>{calendarReads++;return {eligible:true,policyRef,planRef:newPlanRef,
+    activationRef:newActivationRef,plan:newer,expiresAt:now+900000}};
+   assert.equal(run('DISPATCH').status,'CONTROLLED');
+   const adopted=read(base+'control').calendarRef;assert.ok(adopted);
+   const adoption=JSON.parse(f.client().readLocal(adopted)).body;
+   assert.equal(adoption.generation,1);assert.deepEqual(adoption.changes.map(v=>v.asset).sort(),['F00001']);
+   assert.ok(adoption.changes.every(v=>v.date===required[5]));assert.equal(adoption.rules.authority.length,2);
+   const afterIndex=JSON.parse(f.client().readLocal(read(base+'index').index)).body;
+   const afterDays=afterIndex.months.flatMap(m=>JSON.parse(f.client().readLocal(m.ref)).body.days.map(d=>JSON.parse(f.client().readLocal(d.ref)).body));
+   const beforeDay=days.find(d=>d.date===required[5]),afterDay=afterDays.find(d=>d.date===required[5]);
+   assert.equal(afterDay.generation,beforeDay.generation+1);assert.ok(afterDay.items.some(i=>i.spec.asset==='F00001'&&i.spec.source==='KOFIA'));
+   assert.ok(!afterDay.items.some(i=>i.spec.asset==='F99999'));assert.ok(!afterDays.some(d=>d.date===required[3]));
+   assert.equal(run('DISPATCH').status,'CONTROLLED');assert.equal(calendarReads,1);assert.deepEqual(read(base+'control').calendarRef,adopted);
+   assert.deepEqual(read('confirmed_input_v1_'+legacy.epoch+'_head'),head);
+
   }
   assert.throws(()=>transfer('PROPOSE_ROLLBACK'),/ROUTE|EFFECT/);return
  }
  const roll=transfer('PROPOSE_ROLLBACK');approve(203,roll,0);req.comment=203
  assert.equal(transfer('ROLLBACK').status,'LEGACY')
 })
+
+test('calendar successor scope is immutable, duplicate, wrong policy and expiry cannot add a source',()=>{
+ const f=setup(),{x,c,h,now}=f,day='2027-01-04',policyRef={sha:h('standing')},approvalRef={sha:h('approval')};
+ const r={asset:'F00001',source:'KOFIA',classId:'008942',market:'NAV:F00001',route:'nav',from:day,through:day,until:now+60000,
+  retryMs:900000,costMs:5000,approvalRef,policyRef,provider:'HANWHA_2045_CRPE',channel:'OFFICIAL_INBOX',sameDay:true,publicationEvidence:'EXACT_OFFICIAL_INBOX_ONLY'};
+ const base={schema:'C46_CALENDAR_V1',from:day,through:day,financeVersion:h('finance'),masterSha:h('master'),calendarEvidenceSha:h('old'),
+  authority:[r],assetMarkets:{F00001:r.market},retainedBlocks:[],catalog:[],sessions:[{date:day,kind:'VALUATION',markets:{[r.market]:{date:day,session:'UNVERIFIED'}}}]};
+ const j={kind:'NAV',handler:'runPortfolioMorningKrxBackfill0845',runDate:day,runDayStatus:'OPEN',code:r.asset,from:day,to:day,sameDayObservation:true,
+  calendarEvidenceSha:h('calendar'),navCalendarEvidenceSha:h('nav')};
+ const active={eligible:true,planRef:{sha:h('plan')},activationRef:{sha:h('activation')},policyRef,expiresAt:now+120000,
+  plan:{ownerReviewed:true,scope:'SOURCE_COLLECTION_ONLY',jobs:[j]}};
+ const apply=(p=active,at=now)=>x._c46ApplyReviewedCalendar734_(base,base,p,at,hash);
+ const out=apply();assert.equal(out.changes.length,1);assert.equal(x._c46VerifyCalendarScope734_(base,out.rules,hash),true);
+ const widened=JSON.parse(c(out.rules));widened.catalog[0].contract.asset='F99999';assert.equal(x._c46VerifyCalendarScope734_(base,widened,hash),false);
+ assert.equal(apply(active,now+60001).changes.length,0);
+ assert.throws(()=>apply({...active,policyRef:{sha:h('other')}}),/POLICY/);
+ assert.throws(()=>apply({...active,plan:{...active.plan,jobs:[j,j]}}),/SCOPE/);
+ assert.equal(apply({...active,plan:{...active.plan,jobs:[{...j,navCalendarEvidenceSha:null}]}}).changes.length,0);
+});

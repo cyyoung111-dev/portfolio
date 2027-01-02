@@ -11,7 +11,7 @@ function _c45PlanIdentity734_(p,h){
 function _c45PublicationHolds734_(p){
  const hs=p.publicationHolds??[],valid=Array.isArray(hs)&&hs.length<=128&&
   hs.every(x=>x&&Object.keys(x).sort().join(',')==='asset,state'&&typeof x.asset==='string'&&x.asset&&
-   ['CLOSED','UNVERIFIED','CALENDAR_HELD','NO_CONTRACT','CONTRACT_HELD','CORRECTION_HELD'].includes(x.state))&&
+   ['CLOSED','UNVERIFIED','CALENDAR_HELD','NO_CONTRACT','CONTRACT_HELD','CORRECTION_HELD','RETAINED_UNVERIFIED'].includes(x.state))&&
   new Set(hs.map(x=>x.asset)).size===hs.length&&hs.every(x=>!p.specs.some(s=>s.asset===x.asset));
  return valid&&(!hs.length||!p.noDemandProof);
 }
@@ -550,14 +550,15 @@ function _makeC45IndexedState734_(io,cfg){
      hex(s.carry.sha)&&typeof io.verifySeedCarry==='function'&&io.verifySeedCarry(s)===true:
      s.sourceDate===p.date&&num(s.firstDue)&&s.firstDue>=Date.parse(p.date+'T00:00:00+09:00')&&
      num(s.costMs)&&s.costMs>0&&num(s.retryMs)&&s.retryMs>0),'SPEC');
+    const proof=s.session==='CARRY'?s.carry:typeof io.seedObservation==='function'?io.seedObservation(s):null;
     return {key:h([s.asset,s.source,s.sourceDate,s.classId,s.contractSha,s.calendarSha]),spec:s,
-     state:s.session==='CARRY'?'VERIFIED':'READY',nextDue:s.session==='CARRY'?max:s.firstDue,seq:0,...(s.session==='CARRY'?{proof:s.carry}:{})};
+     state:proof?'VERIFIED':'READY',nextDue:proof?max:s.firstDue,seq:0,...(proof?{proof}:{})};
    });
    ok(new Set(items.map(x=>x.key)).size===items.length,'DUPLICATE');
    const body={schema:'C45_DAY_V1',previous:null,date:p.date,planSha:p.planSha,generation:1,inputStamp:p.inputStamp,
     financeVersion:p.financeVersion,noDemandProof:p.noDemandProof??null,items,...(p.publicationHolds?.length?{publicationHolds:p.publicationHolds}:{}),
     finance:p.publicationHolds?.length?{status:'WAIT_UNTIL',nextDue:max,reason:'PUBLICATION_HELD'}:{status:'READY',nextDue:0},
-    rawJobs:[],valuation:{status:p.publicationHolds?.length?'WAIT_UNTIL':'READY',nextDue:p.publicationHolds?.length?max:0},
+    rawJobs:items.filter(i=>i.state==='VERIFIED'&&i.spec.session==='OPEN').map(i=>({ref:i.proof,status:'READY',nextDue:0})),valuation:{status:p.publicationHolds?.length?'WAIT_UNTIL':'READY',nextDue:p.publicationHolds?.length?max:0},
     nextDue:items.every(i=>i.state==='VERIFIED')?(p.publicationHolds?.length?max:0):Math.min(max,...items.map(i=>i.nextDue))};
    const month=p.date.slice(0,7),ref=put(body,g,'PREPARE',{});
    if(!months.has(month))months.set(month,[]);

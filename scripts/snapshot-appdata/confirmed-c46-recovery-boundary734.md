@@ -888,14 +888,20 @@ Save the prior source, property snapshot and UID inventory privately.
    Keep returned locator and proposal outside primary storage. Prove recovery
    with `R.recoverCopy(cfg,proposal,locator)`. This is separate from the
    verified exact private financial backup which must exist at the same head.
-3. Assemble `q={proposal,locator,terms,from,until}`. Terms are the reviewed
-   native policy, grant chain, financeCostMs and exact days with plans,
-   contracts, calendars, ledgerSha and masterSha. No synthetic quote, lease,
-   calendar or entitlement. Require plans for every unresolved date in the
-   handoff. This version supports nonempty first-generation open plans after
-   the verified snapshot only. Mixed carry/holds, unsupported FX contracts,
-   earlier corrections or unmatched anchor rows require separate review.
-   Call `R.transfer('PROPOSE',q)`, review body and scope independently, then
+3. Assemble `q={proposal,locator,from,until,operatingUntil}`. Set only the
+   requested decision times and operating ceiling inside the current verified
+   owner authorization. Never provide terms, prices, route, grant, or
+   calendar as caller-generated JSON. `R.transfer('PROPOSE',q)` uses the
+   verified legacy active plan, existing source-only approved windows,
+   restored ledger/master and calendar to produce canonical native terms with
+   an exact source proof and cost allowance. The old elapsed source window
+   proves a reviewed target, not present collection permission. The new
+   owner release must bind the exact derived date and scope before collecting.
+   The existing immutable record plus verified equivalent source replay avoids
+   a new provider call; mismatched retained evidence stays explicitly held.
+   Mixed CLOSED/UNVERIFIED/open states are normal; unsupported FX contracts,
+   non-equivalent originals, and missing exact evidence stay held. Review the
+   returned binding (only approval body goes to GitHub) and then
    `R.transfer('PREPARE',{...q,comment})`. Only inactive metadata, immutable
    candidate objects, the reconstructed initial anchor and verified monthly
    pages may be initialized. Retain seedRef. Retry the same decision only
@@ -959,3 +965,60 @@ measured quiescent window and exact readback before operational GO.
   0 failed (13.6s local Node run). These are synthetic tests, not a live
   operation or performance measurement. Original production read evidence,
   actual owner channel, real installation and public results are unchanged.
+
+
+### Common terms producer (second candidate, still not installed)
+
+- `_c46ProduceTerms734_` is invoked by the existing owner-only
+  transfer PROPOSE/PREPARE; caller-supplied terms are explicitly rejected.
+  The verified current legacy plan, approval windows, and restored financial
+  source bind the proposed exact source scope. A single bounded lease and
+  candidate budget are derived; old windows are historical scope evidence,
+  not live permissions. An independently verified new release decision is
+  required before callbacks. Release and rollback load the persisted terms
+  instead of reassembling them or rereading financial media.
+- Existing exact NH/KOFIA receipts can be reused only via the existing
+  verified legacy replay, matching original source, exact native parser,
+  raw hash and physical reference. PREPARE writes content-addressed candidate
+  raw packs and receipt sets; no real provider request or live financial CAS.
+  Unverifiable old raw is held rather than silently re-queried. No provider
+  contract is invented for an unsupported FX methodology or absent scope.
+- Compiled-entry fixture verifies an expired reviewed Dec 29 NH contract
+  and retained bytes under a fresh bounded owner decision, Dec 30 open
+  source scope, Dec 31 mixed close/NAV, Jan 2/3 closed, Jan 4 held NAV,
+  38 original receipts, the existing three role IDs, and pre-effect rollback.
+  It substitutes the original verified cold-copy capture and original replay
+  boundary; actual wallet data and real provider/owner actions are not tested.
+  The independent cold archive test covers full and metadata-only restoration.
+- The active release separates immutable source rights from publication
+  evidence. Existing DISPATCH adopts a changed, independently verified
+  official legacy plan under the same standing source policy and exact
+  approved provider/asset/class/route, date and expiration bounds. It stores
+  the calendar successor with its immutable predecessor, generation, exact
+  source references and original rights digest in the existing control CAS.
+  Identical input is not reread; old verified items retain their own RAW proof.
+  New rights, expired rights and closed-day contradictions are not admitted.
+- For an already authorized KOFIA OFFICIAL_INBOX asset, a normal unverified
+  exact date may be checked against the existing private official mailbox
+  under its approved bounded poll interval. A version change permits one
+  media read bracketed by exact private metadata; the existing parser must
+  verify the official class/date/URL, actual observation, original digest
+  and three confirmed historical NAV anchors. The candidate stores an
+  immutable publication evidence receipt, then adopts PUBLISHED in the same
+  calendar successor mechanism. The established source bridge reads those
+  verified stored bytes, not the mailbox again. Missing/unchanged/invalid
+  evidence is explicitly held; no price, valuation or financial write is
+  fabricated by a calendar change.
+- Synthetic compiled-entry tests cover same approved NAV calendar
+  successor UNVERIFIED→OPEN, official inbox UNVERIFIED→PUBLISHED with a
+  single media read and two metadata observations, exact old NH reuse,
+  closed and foreign-asset exclusion, immutable scope, duplicate/expired/
+  wrong-policy rejection and unchanged successor reuse. Final affected five
+  suites: 383 passed, 0 failed (20.31 seconds local Node). The owner channel,
+  actual restored source equivalence and actual production runtime remain
+  unverified. The legacy close-only successor cannot create NAV evidence;
+  the existing official private mailbox requires an independently supplied
+  genuine disclosure. The actual upstream mailbox supply or alternative
+  KOFIA public transport, future KMB methodology, and operational autonomy
+  are not proven by the candidate. Do not activate or declare normal
+  operations until the real input/permission and readback stages pass.

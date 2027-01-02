@@ -563,7 +563,7 @@ function _makeC42GasFreshSourcePort734_(legacyCfg,env,scopePort){
    return contract?.verified===true&&auth?{library,auth:{...auth,nhUnadjustedReviewed:true},contractSha:contract.contractSha}:null;
   },
   readKofia:(s,scope)=>scopePort.verifyKofiaContract(s,scope)===true?
-    _readKofiaHanwhaDisclosureGas734_(env,legacyCfg,{code:s.asset,from:s.sourceDate,to:s.sourceDate}):{status:403},
+    (scopePort.readApprovedPublication?.(s,scope)??_readKofiaHanwhaDisclosureGas734_(env,legacyCfg,{code:s.asset,from:s.sourceDate,to:s.sourceDate})):{status:403},
   readKmb:(s,scope)=>{
    const basis=scopePort.verifiedKmbBasis(s,scope);
    if(basis?.verified!==true||basis.contractSha!==s.contractSha||basis.target!==s.sourceDate||!Array.isArray(basis.existing))return {status:403};

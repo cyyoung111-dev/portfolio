@@ -56,7 +56,7 @@ function _c46NativeTerms734_(env,legacy,rec,state,control){
   if(!v||env.now()<v.renewAt||xs.length!==1||xs[0].until<=v.until||!same(xs[0].operations,v.operations))return null;
   const {refSha,policySha,renewAt,until}=xs[0];return {refSha,policySha,renewAt,until};
  }
- return {routeReceipt:t.routeReceipt??null,rolling:t.rolling??null,days,current,resolve,successor,policy:{...p,verified:true,sha:rec.policySha},financeCostMs:t.financeCostMs};
+ return {routeReceipt:t.routeReceipt??null,rolling:t.rolling??null,basis:t.basis??null,days,current,resolve,successor,policy:{...p,verified:true,sha:rec.policySha},financeCostMs:t.financeCostMs};
 }
 
 // Replay the same bytes on capture and restore. A network response is
@@ -206,6 +206,15 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
   stillCurrent:q=>batch&&q.grantSha===batch.grant.grantSha&&now()<q.until&&live(),
   verifyNhContract:(q,ss,auth)=>auth?.reviewed&&ss.every(s=>batch.specs.some(m=>same(s,m)))?{verified:true,contractSha:ss[0].contractSha}:null,
   verifyKofiaContract:(s,q)=>batch&&q.grantSha===batch.grant.grantSha&&q.planSha===batch.grant.planSha&&batch.specs.some(m=>same(s,m))&&live(),
+  readApprovedPublication:s=>{
+   const original=batch?.original.find(o=>o.asset===s.asset&&o.sourceDate===s.sourceDate),v=original&&contract(original),ref=v?.contract.sourceProof?.publicationRef;
+   if(!ref)return null;
+   const text=persist.readLocal(ref),record=JSON.parse(text),b=record.body;
+   if(env.hash(text)!==ref.sha||c(record)!==text||record.epoch!==cfg.epoch||record.kind!=='sourceReceipt'||
+    b.schema!=='C46_OFFICIAL_PUBLICATION_V1'||b.authoritySha!==v.contract.sourceProof.rightsSha||b.asset!==s.asset||b.date!==s.sourceDate||
+    b.observedAt!==v.calendar.publishAfter||env.hash(b.text)!==b.rawSha||!live())throw Error('C46_PUBLICATION_REPLAY');
+   return {bytes:Utilities.newBlob(b.text).getBytes(),text:b.text,sha:b.rawSha};
+  },
   verifiedKmbBasis:s=>{
    const v=batch.original.find(o=>o.asset===s.asset&&o.sourceDate===s.sourceDate);
    if(!v||!query(v))return null;
@@ -551,8 +560,86 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
  try{
   physical.bindRun(run,outer);
   if(terms.rolling&&role==='DISPATCH'){
-   const ctl=persist.readControl(),root=persist.readRoot(),stamp=input.readInputStamp();
-   if((terms.routeReceipt&&terms.routeReceipt.rootSha===h(root))||stamp!==ctl.observedStamp||Math.min(root.nextDue,ctl.nextPlanAt,ctl.queueDue)<=now()){
+   let ctl=persist.readControl(),calendarChanged=false;
+   // The release keeps provider rights immutable; only a newly verified
+   // official calendar under its existing standing policy may advance.
+   if(terms.basis&&Array.isArray(terms.rolling.authority)&&terms.rolling.authority.length){
+    const initial=terms.rolling,baseSha=h(initial),priorRef=ctl.calendarRef??null;
+    let adopted=null;
+    if(priorRef){
+     const raw=persist.readLocal(priorRef),record=JSON.parse(raw);
+     if(env.hash(raw)!==priorRef.sha||c(record)!==raw||record.epoch!==cfg.epoch||record.kind!=='sourceReceipt'||
+      record.body?.schema!=='C46_CALENDAR_SUCCESSOR_V1'||record.body.baseSha!==baseSha||
+      !_c46VerifyCalendarScope734_(initial,record.body.rules,env.hash)||!Number.isSafeInteger(record.body.generation)||record.body.generation<1||
+      record.body.generation>1&&record.body.previous?.kind!=='sourceReceipt')throw Error('C46_CALENDAR_RECORD');
+     adopted=record.body;terms.rolling=adopted.rules;
+    }
+    const originalRef=adopted?.planRef??terms.basis.planRef,rawRef=env.get('confirmed_install_'+legacy.epoch+'_market_source_plan_ref');
+    let currentRef=null;try{currentRef=rawRef?JSON.parse(rawRef):null}catch(_){}
+    if(currentRef&&!same(currentRef,originalRef)&&live()&&now()+deadline.saveReserveMs<end){
+     let reviewed=null;try{reviewed=_readActiveRollingDomesticPlan734_(env,legacy,rec.consumerSha)}catch(_){}
+     if(reviewed?.eligible===true&&same(reviewed.planRef,currentRef)&&same(reviewed.policyRef,terms.basis.policyRef)&&live()){
+      const result=_c46ApplyReviewedCalendar734_(initial,terms.rolling,reviewed,now(),env.hash);
+      if(!_c46VerifyCalendarScope734_(initial,result.rules,env.hash))throw Error('C46_CALENDAR_SCOPE');
+      const body={schema:'C46_CALENDAR_SUCCESSOR_V1',baseSha,previous:priorRef,generation:(adopted?.generation??0)+1,
+       planRef:reviewed.planRef,activationRef:reviewed.activationRef,rules:result.rules,changes:result.changes};
+      const text=c({epoch:cfg.epoch,kind:'sourceReceipt',body});if(persist.bytes(text)>2000000)throw Error('C46_CALENDAR_SIZE');
+      const saved=persist.ensureLocal({kind:'sourceReceipt',sha:env.hash(text)},text);
+      if(!saved?.verified||saved.text!==text||!live())throw Error('C46_CALENDAR_SAVE');
+      const {checksum,...previous}=ctl,b={...previous,revision:ctl.revision+1,calendarRef:saved.ref,nextPlanAt:now()},next={...b,checksum:h(b)};
+      persist.casControl(ctl,next,policy,event);
+      const actual=persist.readControl();if(!same(actual,next))throw Error('C46_CALENDAR_CAS');
+      ctl=actual;terms.rolling=result.rules;calendarChanged=result.changes.length>0;
+     }
+    }
+    // Missing NAV publication is a normal data state. The same approved
+    // KOFIA authority can inspect the existing private official mailbox,
+    // only for held exact dates within the release scope and poll budget.
+    if((ctl.publicationPollAt??0)<=now()&&live()&&now()+deadline.saveReserveMs<end){
+     const rules=terms.rolling,today=new Date(now()+32400000).toISOString().slice(0,10),publicationInputStamp=input.readInputStamp(),
+      stamps=ctl.publicationInputStamp===publicationInputStamp?{...(ctl.publicationStamps??{})}:{},states={...(ctl.publicationStates??{})};
+     const sessions=JSON.parse(c(rules.sessions)),catalog=rules.catalog.slice(),changes=[],byDate=new Map(sessions.map(s=>[s.date,s]));
+     let attempted=false;
+     for(const right of initial.authority.filter(a=>a.source==='KOFIA'&&a.channel==='OFFICIAL_INBOX'&&a.publicationEvidence==='EXACT_OFFICIAL_INBOX_ONLY'&&a.until>now())){
+      const targets=sessions.filter(s=>s.kind==='VALUATION'&&s.date>=right.from&&s.date<=right.through&&s.date<=today&&
+       (s.date<today||right.sameDay===true)&&s.markets[right.market]?.session==='UNVERIFIED'&&
+       !rules.retainedBlocks?.some(b=>b.key===c([s.date,right.asset]))&&
+       !catalog.some(x=>x.contract.asset===right.asset&&x.contract.validFrom<=s.date&&s.date<x.contract.validUntil)).map(s=>s.date);
+      if(!targets.length||now()+Math.max(right.costMs,deadline.saveReserveMs)>=end)continue;
+      attempted=true;let r;try{r=_c46ReadOfficialPublications734_(env,legacy,right,targets,stamps[right.asset])}catch(_){states[right.asset]='INBOX_READ_HELD';continue;}
+      // Invalid exact evidence is not promoted; the immutable mailbox version
+      // is re-inspected only on change, never re-queried as another provider.
+      if(r.stamp)stamps[right.asset]=r.stamp;
+      states[right.asset]=r.unchanged?'UNCHANGED':r.stamp?'WAIT_EXACT_PUBLICATION':'MAILBOX_UNAVAILABLE';
+      if(!r.receipts.length)continue;
+      if(!bundle){const ptr=input.readPointer();if(!ptr||!live())throw Error('C46_PUBLICATION_INPUT');bundle=input.readVerifiedInput(ptr).bundle;}
+      for(const observed of r.receipts){
+       if(observed.date>bundle.inputs.ledger.asOf||!live())continue;
+       let p;try{p=_c46OfficialPublication734_(rules,right,observed,bundle,env,persist,cfg,live)}catch(_){states[right.asset]='EXACT_REPLAY_HELD';delete stamps[right.asset];continue;}
+       byDate.get(observed.date).markets[right.market]=p.cal;catalog.push(p.entry);changes.push(p.change);states[right.asset]='PUBLISHED_EVIDENCE';
+      }
+     }
+     if(attempted){
+      let ref=ctl.calendarRef??null,nextRules=rules;
+      if(changes.length){
+       nextRules={...rules,sessions,catalog,calendarEvidenceSha:h([rules.calendarEvidenceSha,changes])};
+       if(!_c46VerifyCalendarScope734_(initial,nextRules,env.hash))throw Error('C46_PUBLICATION_SCOPE');
+       const prior=ref?JSON.parse(persist.readLocal(ref)).body:null;
+       const body={schema:'C46_CALENDAR_SUCCESSOR_V1',baseSha,previous:ref,generation:(prior?.generation??0)+1,
+        planRef:prior?.planRef??terms.basis.planRef,activationRef:prior?.activationRef??terms.basis.activationRef,rules:nextRules,changes};
+       const text=c({epoch:cfg.epoch,kind:'sourceReceipt',body});if(persist.bytes(text)>2000000)throw Error('C46_CALENDAR_SIZE');
+       const saved=persist.ensureLocal({kind:'sourceReceipt',sha:env.hash(text)},text);if(!saved?.verified||saved.text!==text||!live())throw Error('C46_PUBLICATION_SAVE');
+       ref=saved.ref;
+      }
+      const {checksum,...previous}=ctl,b={...previous,revision:ctl.revision+1,publicationStamps:stamps,publicationStates:states,publicationInputStamp,
+       publicationPollAt:now()+policy.planRetryMs,...(changes.length?{calendarRef:ref,nextPlanAt:now()}:{})},next={...b,checksum:h(b)};
+      persist.casControl(ctl,next,policy,event);const actual=persist.readControl();if(!same(actual,next))throw Error('C46_PUBLICATION_CAS');
+      ctl=actual;terms.rolling=nextRules;calendarChanged=calendarChanged||changes.length>0;
+     }
+    }
+   }
+   const root=persist.readRoot(),stamp=input.readInputStamp();
+   if(calendarChanged||(terms.routeReceipt&&terms.routeReceipt.rootSha===h(root))||stamp!==ctl.observedStamp||Math.min(root.nextDue,ctl.nextPlanAt,ctl.queueDue)<=now()){
     const ptr=input.readPointer();
     if(!ptr||h(ptr)!==stamp||!live())throw Error('C46_INPUT_MOVED');
     bundle=input.readVerifiedInput(ptr).bundle;
@@ -628,7 +715,11 @@ function _c46RollingDays734_(rules,bundle,stamp,now,engine,previous,hash,correct
   const contracts=[],holds=[];
   for(const asset of assets){
    const options=rules.catalog.filter(x=>x.contract.asset===asset&&x.contract.validFrom<=date&&date<x.contract.validUntil);
-   if(!options.length){holds.push({asset,state:'NO_CONTRACT'});continue;}
+   if(!options.length){
+    const blocked=rules.retainedBlocks?.find(x=>x.key===_confirmedInputCanonical_([date,asset]))?.state;
+    const cal=session.markets[rules.assetMarkets?.[asset]];
+    holds.push({asset,state:blocked==='RETAINED_UNVERIFIED'?blocked:cal?.session==='UNVERIFIED'?'UNVERIFIED':cal?.session==='CLOSED'?'CLOSED':'NO_CONTRACT'});continue;
+   }
    ok(options.length===1);
    const {contract,route,authorityGeneration,retryMs,costMs,market}=options[0],calendar=session.markets[market];
    if(contract.source==='KMB'&&!_c46MarAdapter734_(contract,date)||contract.until<=now){
@@ -667,7 +758,7 @@ function _c46RollingDays734_(rules,bundle,stamp,now,engine,previous,hash,correct
     contracts.some(x=>x.calendar.session==='CORRECTED'&&!old.items.some(i=>i.state==='VERIFIED'&&i.key===engine.key(x.spec)))
   ))corrections.add(date);
   holds.sort((a,b)=>a.asset.localeCompare(b.asset));
-  const version=holds.length?h([rules.financeVersion,rules.calendarEvidenceSha,holds]):rules.financeVersion;
+  const version=holds.length?h([rules.financeVersion,date,holds,holds.map(x=>session.markets[rules.assetMarkets?.[x.asset]??rules.catalog.find(v=>v.contract.asset===x.asset)?.market]??null)]):rules.financeVersion;
   contracts.sort((a,b)=>engine.key(a.spec).localeCompare(engine.key(b.spec)));
   const specs=contracts.map(x=>x.spec);
   if(old?.finance?.status==='VERIFIED'&&old?.valuation?.status==='VERIFIED')continue;
