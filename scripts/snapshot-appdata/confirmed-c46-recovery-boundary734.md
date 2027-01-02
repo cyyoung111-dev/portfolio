@@ -795,3 +795,65 @@ Before any effect, restore only independently verified matching code and
 authority under the owner fence. Do not rewind a committed due generation,
 erase the historical permit or revert financial state. After DRAIN/OPEN
 the existing reverse proof and recovery rules above remain mandatory.
+
+## 1월 2일 11:06 KST 근거 반영 — 현재 원본 기반 사본, 운영 전환 NO-GO
+
+이 절이 앞의 reference adapter 설치 제안에 우선한다. 당시 40/16/25, pending=false,
+UID 3개, restoreExact, lineage 9/9, 보존 슬롯 5개 대기, 이전 clock 재구성 실패,
+외부 인덱스·앵커 부재를 관측했다. 그때의 읽기 결과와 만료된 허가는 현재 권한이 아니다.
+기존 due와 clock을 재작성하지 않는다. 다음 명령은 저장소의 scripts/snapshot-appdata에서
+후보를 검사한다. --reference 출력은 설치 대상에서 제외한다.
+
+```sh
+node confirmed-c46-commission734.mjs | diff -u confirmed-c46-commission734.manifest.json -
+node confirmed-c46-commission734.mjs --runtime --source > /tmp/OwnerC46Runtime734.gs
+sha256sum /tmp/OwnerC46Runtime734.gs
+node --test --test-name-pattern='C46 cold|complete commissioning units' confirmed-input-authority.test.mjs confirmed-c2-owner734.test.mjs confirmed-c46-business734.test.mjs
+```
+
+1. 실제 반영 금지 상태에서 runtime.declarations 124개와 external 37개를 구분한다.
+   기존 전역 C15, 비활성 verifier, 3개 UID, namespace 및 prior release를 유지한다.
+   별도 소유자 승인 후에만 기존 서버 선언·원복본·의존 함수 본문 SHA 및 실제 consumerSha,
+   서버 저장 후 runtimeBodySha를 각각 대조한다. 파일 SHA와 함수 본문 SHA를 혼용하지 않는다.
+2. 향후 승인된 소유자 전용 환경에서만 아래 비공개 호출을 사용한다. 제안은 입력 원문,
+   snapshot journal, 승인된 work·clock·ACK·deferred, 기존 참조 및 필수 증빙을 검증한다.
+   기존 source 증빙이 불충분하거나 효과가 불확실하면 중단한다. 모든 PENDING_REVIEW는
+   실행 권한 없이 보존한다. 과거 포인터는 history에만 기록한다.
+3. 별도 사본 생성 승인을 받기 전에 proposalSha, 폴더, 기존 ID namespace,
+   권한 상한, UID 및 경제적 미결을 검토한다. Session 이메일 조회가 기존 범위에서
+   불가능하거나 Drive 소유자와 실제 호출자가 다르면 중단한다. 댓글 대체 발급이나
+   신규 OAuth 권한을 요청하지 않는다. 아래 decision은 사람이 검토한 정확한 digest와
+   밀리초 시각이어야 한다. from부터 최대 15분이며 기존 상한을 넘을 수 없다.
+   ARCHIVE는 외부 파일과 기존 고정 ID 저장소에 쓰므로 현재 승인 범위 밖이다.
+
+```js
+const runtime = _ownerC46Runtime734_()
+const plan = runtime.cold('PROPOSE')
+// 별도 실행. approvedDigest, from, until은 명시적 승인 입력이다.
+const decision = {scope:'C46_PRIVATE_ARCHIVE_ONLY',proposalSha:approvedDigest,from,until}
+const copy = runtime.cold('ARCHIVE',{decision})
+runtime.cold('VERIFY',{decision,locator:copy.locator})
+// 별도 보관한 projectId/epoch/externalFolderId, proposal과 locator만 사용한다.
+runtime.recoverCopy(readCfg, proposal, locator)
+```
+
+4. locator와 proposal은 공개 로그에 남기지 않는다. 기존 seed와 현재 금융 객체,
+   필수 그래프 원문, 미결 목록을 묶은 사본에 대해 버전·SHA·독립 복원 결과를 확인한다.
+   불필요한 과거 RAW 본문은 복사하지 않는다. 같은 입력 재시도는 같은 내용 주소를 사용한다.
+   권한이나 원본 변경, ID 충돌, 저장 결과 불명, 88개 필수 객체 한도 초과, 시간 초과 시
+   완료를 선언하지 않는다. 사본은 C45 월별 운영 index나 지속 백업 anchor가 아니다.
+5. **이후 단계 차단**. 현재 저장 경로에는 복원된 bundle에서 C45_MIGRATION_V1의
+   월·일별 ref, 활성 rawJobs 및 requiredDates를 생성하고 검증된 pairSha와 묶는
+   생산자가 없다. _makeC45BoundCandidate734_.prepareVerified 및 checkCutover는
+   C46_OWNER_PREFLIGHT_PROOF_V2와 실제 lease·preparedSha 재검증이 필수다.
+   _c46FenceTransition734_와 _c46CheckOutstanding734_는 기존 CURRENT만 허용한다.
+   이 상태에서 DRAIN하지 않는다. 별도 새 권한은 실제 owner가 승인한 release/terms,
+   정확일·업무별 scope, 만료, 실제 consumer·runtime, 3 UID와 독립 복원 anchor에
+   결속해야 한다. 사본 검토 영수증이나 Issue #734의 과거 댓글로 발급할 수 없다.
+   현 후보에는 이 실행 허가 발급 및 신규 baseline용 전환 경로가 없다.
+6. 개통 수용 조건은 단일 Writer에서 변경 없는 상태로 DRAIN → ACTIVATE CAS,
+   중복 요청의 동일 결과, 기존 UID의 DISPATCH·BACKUP 및 CONTROL 역할 확인,
+   응답 유실 후 저장 재조회, 독립 복원, 중복 발행 0건이다. 아직 통합 실증하지 않았다.
+   개통 전 중단 시 기존 LEGACY를 그대로 두고 원문·허가·ID 예약·사본을 보존한다.
+   코드 원복은 변경 선언만 서버 SHA 대조 후 역적용한다. 효과 발생 이후에는 해당 세대의
+   역승계와 독립 복원 증거 없이는 과거 head나 경로를 복구하지 않는다.

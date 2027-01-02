@@ -975,13 +975,13 @@ test('C46 compiled handoff carries fifteen elapsed occurrences through the year 
  f.auth.inspectRollback=()=>({pending:true});assert.throws(run,/RESTORE/)
  assert.equal(calls.source+calls.writer,0)
 })
-test('C15 missed reference CAS preserves 15 occurrences through compiled C46 handoff',async()=>{
+for(const coldOnly of [false,true])test(coldOnly?'C46 cold baseline retains missed work without reference adapter':'C15 missed reference CAS preserves 15 occurrences through compiled C46 handoff',async()=>{
  const {commissionUnit,referenceUnit}=await import('./confirmed-c46-commission734.mjs')
  const f=fixture({asOf:'2027-01-02'}),{x,cfg,env,b,owner,live,h,issue,put,root,t,calls}=f
  const {text}=commissionUnit(true);vm.runInContext(text,x)
  const reference=referenceUnit()
  for(const d of reference.manifest.declarations)assert.equal(x[d.name]?hash(x[d.name].toString()):null,d.before)
- vm.runInContext(reference.text,x)
+ if(!coldOnly)vm.runInContext(reference.text,x)
  const inspect=x._ownerC46Runtime734_().inspectOutstanding
  const a=owner.approval,roles={DISPATCH:'uid0',BACKUP:'uid1',CONTROL:'uid2'}
  const state={mode:'LEGACY',epoch:'test',candidateSha:h('candidate'),roles,claims:{},retainedPermit:{until:t.now-1}}
@@ -1045,6 +1045,26 @@ test('C15 missed reference CAS preserves 15 occurrences through compiled C46 han
  put('c15_change_epoch',2)
  const priorDue=b[key],oldClock=b[root+'c15_clock_ack']
  assert.equal(basisNow().dueStatus,'POINTER_MISMATCH')
+ if(coldOnly){
+  const baseline=()=>x._ownerC46Runtime734_().projectCold(env,cfg,basisNow(),state,b)
+  const cold=baseline()
+  assert.equal(cold.body.history.oldDue,priorDue)
+  assert.equal(cold.body.history.work.tasks.length,15)
+  assert.equal(cold.body.history.clock.positions.length,3)
+  assert.equal(cold.body.history.clock.deferred.position,6)
+  assert.equal(cold.body.pending.length,cold.body.handoff.body.groups.length)
+  assert.equal(cold.body.executionAuthorized,false)
+  assert.equal(cold.sha,baseline().sha)
+  state.claims.DISPATCH={id:h(1)}
+  assert.throws(baseline,/COLD_LIVE/)
+  delete state.claims.DISPATCH
+  assert.equal(cold.body.handoff.body.lineage.previousClockMatches,null)
+  put('joint_market734_'+past,{state:'STARTED'})
+  assert.throws(baseline,/UNCERTAIN/)
+  assert.equal(b[key],priorDue);assert.equal(b[root+'c15_clock_ack'],oldClock)
+  assert.equal(calls.writer,0)
+  return
+ }
  const review=inspect(env,cfg,basisNow(),state,b)
  assert.equal(review.body.lineage.previousClockMatches,false)
  assert.equal(review.body.referenceOnly,true);assert.equal(review.body.executionAuthorized,false)

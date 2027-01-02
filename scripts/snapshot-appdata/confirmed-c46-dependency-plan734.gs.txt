@@ -482,7 +482,7 @@ function _c46PreservationFits734_(index,bytes){
 
 // The inactive release is provenance, never a capability. A runtime file
 // digest does not name the retained namespace. No release or permission writes.
-function _c46ReferenceLineage734_(env,legacy,basis,state,all,priorRef){
+function _c46ReferenceLineage734_(env,legacy,basis,state,all,priorRef,historicalOnly=false){
  const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),p=state.retainedPermit;
  const fail=()=>{throw Error('C46_HANDOFF_NAMESPACE')};
  if(!priorRef||!p||p.releaseSha!==priorRef.sha||p.purpose!=='C46_RETAINED_CACHE_ONLY'||
@@ -498,7 +498,7 @@ function _c46ReferenceLineage734_(env,legacy,basis,state,all,priorRef){
     cfg.idBinding?.schema!=='C46_FIXED_ID_V2'||!Array.isArray(r.inventory)||h(r.inventory)!==cfg.idBinding.seedSha||
     p.scope!==h(['C46_RETAINED_V1',legacy.projectId,legacy.epoch,cfg.epoch,cfg.candidateSha,cfg.verifierSha,cfg.idBinding]))fail();
  const due=JSON.parse(basis.view.raw),old=due.body,adapter=_makeConfirmedC15Adapter734_(legacy,basis.live.plan,basis.io),latest=adapter.pointers(basis.view);
- const previousClockMatches=_c15ReferenceParent734_(adapter,basis.view,old,all,'confirmed_install_'+legacy.epoch+'_',env.hash);
+ const previousClockMatches=historicalOnly?null:_c15ReferenceParent734_(adapter,basis.view,old,all,'confirmed_install_'+legacy.epoch+'_',env.hash);
  if(!basis.clean(basis.view.raw)||due.sha!==h(old)||old.view.sourceSha!==basis.view.sourceSha||
     old.view.policySha!==basis.a.policySha||old.expiresAt<=env.now()||old.view.auditAt<=env.now()||
     all['confirmed_install_'+legacy.epoch+'_c15_due_v1']!==basis.view.raw)fail();
@@ -508,11 +508,11 @@ function _c46ReferenceLineage734_(env,legacy,basis,state,all,priorRef){
 }
 
 // Private proposal only. Completion is a readback fact, never a clock position.
-function _c46Outstanding734_(env,legacy,basis,state,batch,priorRef=null){
+function _c46Outstanding734_(env,legacy,basis,state,batch,priorRef=null,historicalOnly=false){
  const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),root='confirmed_install_'+legacy.epoch+'_';
  const fail=k=>{throw Error('C46_HANDOFF_'+k)};
  const lineage=state.retainedRef?_c46ReferenceLineage734_(env,legacy,basis,state,batch,
-  priorRef||JSON.parse(batch[root+'c46_release_ref']||'null')):null;
+  priorRef||JSON.parse(batch[root+'c46_release_ref']||'null'),historicalOnly):null;
  const reviewOnly=basis.dueStatus==='POINTER_MISMATCH'&&lineage&&state.mode==='LEGACY'&&state.binding===null&&
   lineage.currentPointerSha!==lineage.storedPointerSha&&basis.until>env.now();
  if((!reviewOnly&&(basis.dueStatus!=='CURRENT'||basis.transitionUntil<=env.now()))||Object.keys(state.claims).length||

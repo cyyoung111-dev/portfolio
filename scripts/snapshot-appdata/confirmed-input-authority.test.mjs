@@ -513,3 +513,45 @@ test('C15 retained external backup + actual newer immutable source permits trans
  corrupted=true;assert.equal(f.ctx._confirmedC15VerifyRetainedRestore734_(cfg,restore,current,io),false);
  assert.equal(f.count(),4); // no new financial or raw objects during the inspection.
 });
+
+test('C46 cold private archive resumes and restores from locator after primary loss',()=>{
+ const f=fixture();f.initialize();const seed=f.head(),x=f.ctx;
+ for(const file of ['confirmed-portable-backup','confirmed-c4-storage734','confirmed-c46-cold734'])vm.runInContext(load(file),x);
+ const c=x._confirmedInputCanonical_,folder='private_folder_001',user='synthetic@example.invalid';
+ const financial=f.authority.exportBackup(seed,seed),opened=x._openConfirmedPortableBackup_(financial,sha);
+ const body={head:seed,handoff:{body:{snapshotDigest:opened.snapshot.digest}},executionAuthorized:false};
+ const value={financial,projection:{body,sha:sha(c(body))},pad:'한글'.repeat(160000)};
+ const proposal={ceiling:500,envelopeSha:sha(c(value))};
+ const decision={scope:'C46_PRIVATE_ARCHIVE_ONLY',from:10,until:490,proposalSha:sha(c(proposal))};
+ let actor=user;
+ x.Session={getEffectiveUser:()=>({getEmail:()=>user}),getActiveUser:()=>({getEmail:()=>actor})};
+ const meta={id:folder,owners:[{emailAddress:user}],ownedByMe:true,shared:false,trashed:false,mimeType:'application/vnd.google-apps.folder',spaces:['drive']};
+ x.Drive={Files:{get:()=>meta}};
+ const review=(d=decision,now=10)=>x._c46ColdReview734_(sha,folder,proposal,d,now);
+ assert.equal(review().executionAuthorized,false);
+ actor='other';assert.throws(()=>review(),/REVIEW/);actor=user;
+ assert.throws(()=>review(decision,490),/REVIEW/);
+ assert.throws(()=>review({...decision,scope:'ACTIVATE'}),/REVIEW/);
+ assert.throws(()=>review({...decision,proposalSha:sha('changed')}),/REVIEW/);
+ const files=new Map(),data=new Map(),cfg={epoch,externalFolderId:folder};
+ let lose=true;
+ const io={hash:sha,getMetadata:id=>id===folder?meta:files.get(id),readBytes:id=>data.get(id),
+  findExact:name=>({complete:true,files:[...files.values()].filter(a=>a.name===name)}),
+  create(name,text,parent){
+   const id='synthetic_external_'+files.size,r={...meta,id,name,parents:[parent],version:'1'};
+   files.set(id,r);data.set(id,text);
+   if(lose){lose=false;throw Error('LOST_RESPONSE')}
+   return r;
+  },findBatch(){throw Error()},readProofs:()=>[],commitProof:p=>data.has(p.externalId)};
+ const make=()=>x._c46ColdArchive734_(sha,cfg,x._makeC4Storage734_(io,cfg));
+ const copy=()=>make().archive(value,()=>review(),review());
+ assert.throws(copy,/LOST_RESPONSE/);
+ const locator=copy(),n=files.size;assert.deepEqual(copy(),locator);assert.equal(files.size,n);
+ f.files.clear();f.props.clear();
+ const restore=()=>make().restore(locator,proposal.envelopeSha);
+ assert.equal(c(restore().restored),c(opened));
+ const [id]=files.keys(),prior=data.get(id);
+ files.get(id).version='2';assert.throws(restore,/DRIFT/);
+ files.get(id).version='1';data.set(id,prior+' ');assert.throws(restore,/HASH/);
+ data.delete(id);files.delete(id);assert.throws(restore,/METADATA/);
+});
