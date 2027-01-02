@@ -1109,3 +1109,50 @@ repository stops after one request. A past edited comment still blocks the
 next invocation. These are fixture call counts, not live GAS latency or quota
 measurements. No new schedule, token, persistent cache, public endpoint, or
 date-specific exception is introduced.
+
+
+### Owner-authenticated Google Forms channel (candidate only)
+
+The anonymous external approval endpoint returned HTTP 403 before any channel
+pin or proposal was created. A separately approved Google channel can avoid
+GitHub entirely without accepting a local assertion as owner consent. The
+Google channel is explicit (provider: GOOGLE_FORM_V1); the existing GitHub
+channel stays compatible, and is never an automatic fallback. No prior
+approval is migrated to a new provider.
+
+Operational prerequisites, not performed by this candidate:
+- The owner creates or approves one private Google Form with the sole required
+  text question titled C46 owner approval, verified account email collection,
+  no quiz, no linked response spreadsheet and responder access limited to the
+  owner. The owner reviews and personally submits each exact approval string.
+  The runtime never submits or edits a response.
+- Confirm the GAS project's existing Drive OAuth scope authorizes read-only
+  Forms API requests and that the Forms API is available. Google documents
+  Drive/Drive.file as accepted scopes for form and response GET. If unavailable,
+  hold for separate owner approval; no automatic API enablement, scope expansion,
+  added credentials or public exposure.
+- Establish the new channel pin only after checking the owner, private Drive
+  form metadata, verified email collection, required question ID, exact form
+  revision and responder URI. Pin contains provider, parent 734, projectId,
+  emailSha, formId, questionId, revisionId and responderUri. Require the actual
+  form revision to remain stable across an owner submission; if it changes or
+  access/identity cannot be verified, stop and require a fresh review rather
+  than migrating old approval evidence.
+- Submit only the exact APPROVE C46 ... proposal body on the private form.
+  The existing decision schema retains the verified response ID, exact binding,
+  digest, owner email hash, creation timestamp and direct read URL. FORM_FIND
+  resolves only one matching owner response in the exact window with a bounded
+  16-response page, then verifies its exact response ID. Ambiguous, edited,
+  deleted, wrong-account, wrong-form, expired or stale revision records hold.
+  Historical approvals always use the exact stored response ID.
+- Archive, PREPARE, DRAIN/ACTIVATE and ROLLBACK remain separate scoped decisions,
+  and retain all financial head, restore, lock, UID, lease and write guards.
+  An absent approval ID fails before the financial archive scan; the form
+  metadata check is performed first and reused only within that invocation.
+  No reservation, active route, financial source, credential, or permission is
+  changed by this candidate.
+
+Official API: https://developers.google.com/workspace/forms/api/reference/rest/v1/forms/get
+and https://developers.google.com/workspace/forms/api/reference/rest/v1/forms.responses/get .
+Isolated compiled-entry tests exercise both pinned providers and failure/rollback,
+not live Google Forms OAuth, responder restrictions, or revision stability.

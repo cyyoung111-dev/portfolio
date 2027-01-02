@@ -1,6 +1,98 @@
+// The selected channel is pinned by the owner, never chosen by a request.
+// No automatic fallback from an unavailable or revoked channel.
+function _c46FormChannel734_(channel){
+ return channel?.provider==='GOOGLE_FORM_V1'&&channel.parent===734&&
+  /^[A-Za-z0-9_-]{15,180}$/.test(channel.formId||'')&&
+  /^[A-Za-z0-9_-]{1,80}$/.test(channel.questionId||'')&&
+  typeof channel.revisionId==='string'&&channel.revisionId.length>0&&channel.revisionId.length<=256&&
+  /^[a-f0-9]{64}$/.test(channel.emailSha||'')&&
+  typeof channel.projectId==='string'&&channel.projectId.length>0&&
+  /^https:\/\/docs\.google\.com\/forms\/d\/(?:e\/)?[A-Za-z0-9_-]+\/viewform$/.test(channel.responderUri||'');
+}
+function _c46ApprovalId734_(channel,id,allowFind=false){
+ if(channel?.provider==='GOOGLE_FORM_V1')return _c46FormChannel734_(channel)&&
+  (allowFind&&id==='FORM_FIND'||typeof id==='string'&&/^[A-Za-z0-9_-]{15,256}$/.test(id));
+ return channel?.provider===undefined&&Number.isSafeInteger(id)&&id>0;
+}
+// Only this existing-owner OAuth read transport reaches Google Forms.
+// Never write responses, use a caller URL, widen scopes, or expose a token.
+function _c46FormApprovalReader734_(channel){
+ const fail=k=>{throw Error('C46_TRANSFER_FORM_UNAVAILABLE_'+k)};
+ if(!_c46FormChannel734_(channel))fail('CHANNEL');
+ const base='https://forms.googleapis.com/v1/forms/'+channel.formId,cache=new Map();
+ function fetchJson(url){
+  let r;try{r=UrlFetchApp.fetch(url,{method:'get',headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()},muteHttpExceptions:true,followRedirects:false});}
+  catch(e){fail('TRANSPORT');}
+  const status=r.getResponseCode();if(status!==200)fail('HTTP_'+status);
+  let v;try{v=JSON.parse(r.getContentText());}catch(e){fail('JSON');}
+  if(!v||typeof v!=='object'||Array.isArray(v))fail('JSON');
+  return v;
+ }
+ return (kind,arg)=>{
+  if(kind==='OWNER'||kind==='FORM'){
+   if(cache.has(kind))return cache.get(kind);
+   let v;
+   if(kind==='OWNER'){
+    try{v=Drive.Files.get(channel.formId,{fields:'id,mimeType,ownedByMe,shared,trashed,owners(emailAddress)'});}
+    catch(e){fail('OWNER');}
+   }else v=fetchJson(base);
+   cache.set(kind,v);return v;
+  }
+  if(kind==='RESPONSE'&&_c46ApprovalId734_(channel,arg))
+   return fetchJson(base+'/responses/'+encodeURIComponent(arg));
+  if(kind==='FIND'&&Number.isSafeInteger(arg)&&arg>0)
+   return fetchJson(base+'/responses?pageSize=16&filter='+encodeURIComponent('timestamp >= '+new Date(arg).toISOString()));
+  fail('PATH');
+ };
+}
+function _c46FormChannelProof734_(channel,hash,read){
+ const ok=(v,k)=>{if(!v)throw Error('C46_TRANSFER_'+k)};
+ const meta=read('OWNER');
+ ok(meta?.id===channel.formId&&meta.mimeType==='application/vnd.google-apps.form'&&meta.ownedByMe===true&&
+  meta.shared===false&&meta.trashed===false&&meta.owners?.length===1&&
+  typeof meta.owners[0].emailAddress==='string'&&hash(meta.owners[0].emailAddress)===channel.emailSha,'FORM_OWNER');
+ const form=read('FORM'),question=form?.items?.length===1?form.items[0].questionItem?.question:null;
+ ok(form?.formId===channel.formId&&form.revisionId===channel.revisionId&&form.responderUri===channel.responderUri&&
+  form.settings?.emailCollectionType==='VERIFIED'&&form.settings?.quizSettings?.isQuiz!==true&&!form.linkedSheetId&&
+  question?.questionId===channel.questionId&&question.required===true&&question.textQuestion&&
+  form.items[0].title==='C46 owner approval','FORM_SETTINGS');
+ return true;
+}
+function _c46FormReview734_(channel,binding,comment,now,hash,read,body,digest){
+ const ok=(v,k)=>{if(!v)throw Error('C46_TRANSFER_'+k)};
+ _c46FormChannelProof734_(channel,hash,read);
+ if(comment===null)return {body,digest,binding,executionAuthorized:false};
+ ok(_c46ApprovalId734_(channel,comment,true),'COMMENT');
+ const matches=(a,listed)=>{
+  const answer=a?.answers?.[channel.questionId],at=Date.parse(a?.createTime);
+  return (listed?(a.formId===undefined||a.formId===channel.formId):a?.formId===channel.formId)&&
+   _c46ApprovalId734_(channel,a?.responseId)&&typeof a?.respondentEmail==='string'&&
+   hash(a.respondentEmail)===channel.emailSha&&typeof a.createTime==='string'&&
+   a.createTime===a.lastSubmittedTime&&Number.isSafeInteger(at)&&at>=binding.from&&at<=now&&at<binding.until&&
+   Object.keys(a.answers||{}).length===1&&answer?.questionId===channel.questionId&&
+   answer.textAnswers?.answers?.length===1&&answer.textAnswers.answers[0].value===body;
+ };
+ let a;
+ if(comment==='FORM_FIND'){
+  const page=read('FIND',binding.from);
+  ok(!page.nextPageToken&&Array.isArray(page.responses)&&page.responses.length<=16,'FORM_PAGE');
+  const candidates=page.responses.filter(x=>x&&matches(x,true));
+  ok(candidates.length===1,'FORM_MATCH');
+  // One exact response GET confirms the resolved immutable identity.
+  a=read('RESPONSE',candidates[0].responseId);
+  ok(a?.responseId===candidates[0].responseId&&matches(a,false),'AUTHOR_OR_PAYLOAD');
+ }else{
+  a=read('RESPONSE',comment);
+  ok(a?.responseId===comment&&matches(a,false),'AUTHOR_OR_PAYLOAD');
+ }
+ return {schema:'C46_OWNER_DECISION_V1',binding,digest,body,comment:a.responseId,approvedAt:Date.parse(a.createTime),channel,
+  link:'https://forms.googleapis.com/v1/forms/'+channel.formId+'/responses/'+a.responseId};
+}
 // Share channel lookups only within one owner invocation. Every historical
 // and new comment is freshly verified; no cross-invocation authorization cache.
 function _c46ApprovalReader734_(channel){
+ if(channel?.provider==='GOOGLE_FORM_V1')return _c46FormApprovalReader734_(channel);
+ if(channel?.provider!==undefined)throw Error('C46_TRANSFER_CHANNEL');
  const base='https://api.github.com/repos/'+channel.repo,issue=base+'/issues/'+channel.issue;
  const cache=new Map(),fail=k=>{throw Error('C46_TRANSFER_GITHUB_UNAVAILABLE_'+k)};
  return url=>{
@@ -28,12 +120,15 @@ function _c46TransferReview734_(channel,binding,comment,now,hash,read){
  const c=_confirmedInputCanonical_,ok=(v,k)=>{if(!v)throw Error('C46_TRANSFER_'+k)};
  const id=n=>Number.isSafeInteger(n)&&n>0;
  const {repo,repoId,issue,issueId,ownerId,login}=channel;
- ok(/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(repo)&&repo===login+'/'+repo.split('/')[1]&&
+ const form=channel?.provider==='GOOGLE_FORM_V1';
+ ok(form?_c46FormChannel734_(channel):channel?.provider===undefined&&
+  /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(repo)&&repo===login+'/'+repo.split('/')[1]&&
   [repoId,issue,issueId,ownerId].every(id)&&issue!==734&&channel.parent===734,'CHANNEL');
  const {scope,from,until}=binding;
  ok(['C46_PRIVATE_ARCHIVE_ONLY','PREPARE','DRAIN_ACTIVATE','ROLLBACK'].includes(scope)&&id(from)&&id(until)&&from<=now&&
   now<until&&until<=binding.ceiling&&until-from<=900000&&binding.channelSha===hash(c(channel)),'TIME_SCOPE');
  const digest=hash(c(binding)),body='APPROVE C46 '+scope+' '+digest+' '+from+' '+until;
+ if(form)return _c46FormReview734_(channel,binding,comment,now,hash,read,body,digest);
  if(comment===null)return {body,digest,binding,executionAuthorized:false};
  ok(id(comment),'COMMENT');
  const base='https://api.github.com/repos/'+repo,url='https://github.com/'+repo+'/issues/';
@@ -101,10 +196,14 @@ function _c46OwnerTransfer734_(action,request){
  const email=Session.getActiveUser().getEmail();
  ok(channel&&email&&Session.getEffectiveUser().getEmail()===email&&channel.emailSha===hash(email)&&
   channel.projectId===ScriptApp.getScriptId()&&pin===c(channel),'IDENTITY');
+ ok(['PROPOSE','PREPARE','PROPOSE_RELEASE','DRAIN','ACTIVATE','PROPOSE_ROLLBACK','ROLLBACK'].includes(action),'ACTION');
+ if(['PREPARE','DRAIN','ACTIVATE','ROLLBACK'].includes(action))ok(_c46ApprovalId734_(channel,request.comment,true),'APPROVAL_ID');
  const readApproval=_c46ApprovalReader734_(channel);
+ if(channel.provider==='GOOGLE_FORM_V1')_c46FormChannelProof734_(channel,hash,readApproval);
  const legacy=JSON.parse(env.get('confirmed_install_config_v1')),root='confirmed_install_'+legacy.epoch+'_';
  const installed=_makeConfirmedInstalledOwnerPorts_(env),epoch=_c46ReadEpoch734_(env,legacy,installed);
  const {basis,all}=epoch(),state=JSON.parse(all.portfolio_c46_operating_route_v1);
+ ok(all[configKey]===pin,'CHANNEL_DRIFT');
  const hooks=_c46VerifiedTransitionHooks734_(env,basis.roles);
  const prior=JSON.parse(all[root+'c46_release_ref']),original=_readJointCashRecord734_(env,legacy,prior,'c46-release-734');
  const cfg={...original.config,scope:'C45_ISOLATED734'},store=_c46NativeRouteStore734_(cfg,basis.roles);
@@ -199,7 +298,7 @@ function _c46OwnerTransfer734_(action,request){
  if(action==='PROPOSE')return verify(binding,null);
  ok(action==='PREPARE','ACTION');
  const decision=verify(binding,request.comment);
- ok(decision.comment===request.comment&&Number.isSafeInteger(decision.approvedAt),'DECISION');
+ ok(_c46ApprovalId734_(channel,decision.comment)&&(decision.comment===request.comment||channel.provider==='GOOGLE_FORM_V1'&&request.comment==='FORM_FIND')&&Number.isSafeInteger(decision.approvedAt),'DECISION');
  const stable=()=>{
   ok(env.now()<Math.min(basis.until,until)&&env.get(configKey)===pin&&c(store.read())===c(state)&&
    c(PropertiesService.getScriptProperties().getProperties())===c(all),'DRIFT');
@@ -469,9 +568,9 @@ function _c46TransferSwitch734_(action,request,ctx){
   ok(same(all,PropertiesService.getScriptProperties().getProperties())&&env.now()<basis.until,'STALE_PROPOSAL');
   return verify(subject,null);
  }
- ok(['DRAIN','ACTIVATE','ROLLBACK'].includes(action)&&Number.isSafeInteger(comment)&&comment!==prep.comment,'ACTION');
+ ok(['DRAIN','ACTIVATE','ROLLBACK'].includes(action)&&_c46ApprovalId734_(prep.channel,comment,true)&&comment!==prep.comment,'ACTION');
  const decision=verify(subject,comment);
- ok(decision.approvedAt>prep.approvedAt&&decision.digest===h(subject),'REVIEW');
+ ok(_c46ApprovalId734_(prep.channel,decision.comment)&&decision.comment!==prep.comment&&decision.approvedAt>prep.approvedAt&&decision.digest===h(subject),'REVIEW');
  const props=PropertiesService.getScriptProperties(),expiry=Math.min(basis.until,until,control.lease.until);
  const stable=()=>env.now()<expiry&&same(all,props.getProperties())&&same(store.read(),state);
  ok(stable()&&_c46FinancialArchiveVersion734_(policy,binding.archiveRef,legacy.epoch),'STALE');

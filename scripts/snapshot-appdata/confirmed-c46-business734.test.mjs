@@ -939,9 +939,9 @@ test('C46 owner epoch brackets renewal once and fences DRAIN against subsequent 
  const stale=scenario();stale.set('c15_change_epoch',3);assert.equal(stale.drain(stale.sample()),false)
 })
 
-for(const exercise of [true,false,'mixed','official','horizon'])test(exercise+' C46 owner transfer through compiled entry, review, prepare, release, rollback and callbacks',async()=>{
+for(const exercise of [true,false,'mixed','official','horizon','form-active','form-rollback'])test(exercise+' C46 owner transfer through compiled entry, review, prepare, release, rollback and callbacks',async()=>{
  const {commissionUnit}=await import('./confirmed-c46-commission734.mjs')
- const official=exercise==='official',mixed=exercise==='mixed'||official,f=fixedIdFixture(mixed?seeded(false,'2027-01-04',true,'2026-12-28'):seeded()),{x,c,h,env,db,legacy,cfg,base,now,terms,bundle}=f;
+ const formMode=String(exercise).startsWith('form-'),official=exercise==='official',mixed=exercise==='mixed'||official,f=fixedIdFixture(mixed?seeded(false,'2027-01-04',true,'2026-12-28'):seeded()),{x,c,h,env,db,legacy,cfg,base,now,terms,bundle}=f;
  const required=mixed?['2026-12-29','2026-12-30','2026-12-31','2027-01-02','2027-01-03','2027-01-04']:[terms.days[0].plan.date];
  if(mixed){
   const original=terms.days[0],v=original.contracts[0],stamp=original.plan.inputStamp;
@@ -974,7 +974,12 @@ for(const exercise of [true,false,'mixed','official','horizon'])test(exercise+' 
  env.listBackupCollectionReceipts=()=>inventory
  const previous={...read(route),revision:7,mode:'LEGACY',binding:null,retainedRef:indexRef,retainedPermit:{until:now-1}}
  db.set(route,c(previous));db.set(prefix+'c46_release_ref',c(f.file('c46-release-734',{config:cfg})))
- const channel={repo:'owner/demo',repoId:7,issue:1000,issueId:999,ownerId:8,login:'owner',parent:734,projectId:cfg.projectId,emailSha:hash('owner@example.invalid')}
+ const channel=formMode?{provider:'GOOGLE_FORM_V1',parent:734,projectId:cfg.projectId,emailSha:hash('owner@example.invalid'),
+  formId:'synthetic_form_734_001',questionId:'approve734',revisionId:'private-revision-1',responderUri:'https://docs.google.com/forms/d/e/synthetic_form_734_001/viewform'}:
+  {repo:'owner/demo',repoId:7,issue:1000,issueId:999,ownerId:8,login:'owner',parent:734,projectId:cfg.projectId,emailSha:hash('owner@example.invalid')};
+ const idFor=n=>formMode?'form_response_'+n+'_734':n,approvalLink=id=>formMode?
+  'https://forms.googleapis.com/v1/forms/'+channel.formId+'/responses/'+idFor(id):
+  'https://github.com/owner/demo/issues/1000#issuecomment-'+id;
  db.set('portfolio_c46_owner_channel_v1',c(channel))
  const actor={getEmail:()=> 'owner@example.invalid'}
  x.Session={getActiveUser:()=>actor,getEffectiveUser:()=>actor}
@@ -996,11 +1001,39 @@ for(const exercise of [true,false,'mixed','official','horizon'])test(exercise+' 
  env.readAppData=r=>written.get(r.name)??oldRead(r)
  x._ownerControlRecordGasEnv1680_=()=>({...env,find:n=>written.has(n)?[written.get(n)]:[],create(name,text){
   const f={name,text,id:hash(text).slice(0,24)};written.set(name,f);return f}})
- const user={login:'owner',type:'User',id:8},comments=new Map(),fetch=x.UrlFetchApp.fetch,githubReads=[];
- let blockedRepo=false;
- x.UrlFetchApp.fetch=url=>{
+ const user={login:'owner',type:'User',id:8},comments=new Map(),fetch=x.UrlFetchApp.fetch,approvalReads=[];
+ let blockedRepo=false,formVerified=true,formPrivate=true,formRevision=channel.revisionId,formPage=false,formDuplicate=false,formEdited=false,formPinDrift=false;
+ if(formMode){
+  const get=x.Drive.Files.get;
+  x.Drive.Files.get=(id,...args)=>{if(id!==channel.formId)return get(id,...args);approvalReads.push('OWNER');return {
+   id,mimeType:'application/vnd.google-apps.form',ownedByMe:true,shared:!formPrivate,trashed:false,owners:[{emailAddress:'owner@example.invalid'}]};};
+  x.ScriptApp.getOAuthToken=()=> 'synthetic_test_token';
+ }
+ const asForm=v=>v&&({formId:channel.formId,responseId:idFor(v.id),respondentEmail:v.user.id===8?'owner@example.invalid':'other@example.invalid',
+  createTime:v.created_at,lastSubmittedTime:formEdited&&v.id===201?new Date(Date.parse(v.created_at)+1).toISOString():v.updated_at,
+  answers:{[channel.questionId]:{questionId:channel.questionId,textAnswers:{answers:[{value:v.body}]}}}});
+ x.UrlFetchApp.fetch=(url,options)=>{
+  if(formMode&&url.startsWith('https://forms.googleapis.com/')){
+   approvalReads.push(url);
+   assert.equal(options.method,'get');assert.equal(options.headers.Authorization,'Bearer synthetic_test_token');assert.equal(options.followRedirects,false);
+   const root='https://forms.googleapis.com/v1/forms/'+channel.formId;
+   if(blockedRepo&&url===root)return {getResponseCode:()=>403,getContentText:()=>assert.fail('failed HTTP body must not be read')};
+   let v;
+   if(url===root&&formPinDrift)db.set('portfolio_c46_owner_channel_v1',c({...channel,revisionId:'other'}));
+   if(url===root)v={formId:channel.formId,revisionId:formRevision,responderUri:channel.responderUri,
+    settings:{emailCollectionType:formVerified?'VERIFIED':'RESPONDER_INPUT'},items:[{title:'C46 owner approval',
+    questionItem:{question:{questionId:channel.questionId,required:true,textQuestion:{}}}}]};
+   else if(url.startsWith(root+'/responses?')){
+    assert.ok(url.includes('pageSize=16')&&decodeURIComponent(url).includes('timestamp >= '));
+    const a=[...comments.values()].map(asForm).map(({formId,...response})=>response);
+    v={responses:formDuplicate?[...a,...a]:a,...(formPage?{nextPageToken:'next'}:{})};
+   }else if(url.startsWith(root+'/responses/'))v=asForm([...comments.values()].find(a=>url.endsWith('/'+idFor(a.id))));
+   else assert.fail('unexpected Forms destination');
+   return {getResponseCode:()=>v?200:404,getContentText:()=>c(v)};
+  }
   if(!url.startsWith('https://api.github.com/'))return fetch(url)
-  githubReads.push(url);
+  if(formMode)assert.fail('Google channel must never fall back to GitHub');
+  approvalReads.push(url);
   if(blockedRepo&&url.endsWith('/demo'))return {getResponseCode:()=>403,getContentText:()=>assert.fail('failed HTTP body must not be read')};
   const v=url.endsWith('/demo')?{id:7,full_name:'owner/demo',owner:user,archived:false,disabled:false}:url.endsWith('/1000')?
    {id:999,number:1000,state:'open',user,html_url:'https://github.com/owner/demo/issues/1000',body:'C46 owner approvals for https://github.com/owner/demo/issues/734'}:comments.get(+url.split('/').pop())
@@ -1087,44 +1120,59 @@ for(const exercise of [true,false,'mixed','official','horizon'])test(exercise+' 
   from:coldAt-60000,until:coldAt+60000},coldApprovedAt=coldAt-5000,coldDigest=h(coldBinding),coldBody='APPROVE C46 '+coldBinding.scope+' '+coldDigest+' '+coldBinding.from+' '+coldBinding.until;
  approve(200,{body:coldBody},now-coldApprovedAt);
  x.fixtureCopy.receipt={hooks:x.fixtureHooks,hooksObservedAt:coldAt,approval:{schema:'C46_OWNER_DECISION_V1',binding:coldBinding,
-  digest:coldDigest,body:coldBody,comment:200,approvedAt:coldApprovedAt,channel,link:'https://github.com/owner/demo/issues/1000#issuecomment-200'}};
+  digest:coldDigest,body:coldBody,comment:idFor(200),approvedAt:coldApprovedAt,channel,link:approvalLink(200)}};
  const req={proposal,locator:{sha:h('locator')},operatingUntil:now+600000,from:now-10000,until:now+300000}
  const transfer=(a,v=req)=>x._ownerC46Runtime734_().transfer(a,v)
- const p=transfer('PROPOSE');assert.equal(githubReads.length,3);assert.equal(p.binding.derivedTerms.schema,'C46_DERIVED_TERMS_V1');assert.equal(p.executionAuthorized,false);
+ assert.throws(()=>x._ownerC46Runtime734_().cold('ARCHIVE',{comment:null}),/APPROVAL_ID/);
+ assert.throws(()=>transfer('PREPARE',{...req,comment:null}),/APPROVAL_ID/);
+ assert.equal(approvalReads.length,0);
+ const p=transfer('PROPOSE');assert.equal(approvalReads.length,3);assert.equal(p.binding.derivedTerms.schema,'C46_DERIVED_TERMS_V1');assert.equal(p.executionAuthorized,false);
  assert.throws(()=>transfer('PROPOSE',{...req,terms}),/TERMS_CALLER_INPUT/);
  assert.throws(()=>transfer('PROPOSE',{...req,operatingUntil:now+900001}),/PRODUCER_BASIS/);
  if(mixed)assert.equal(p.binding.derivedTerms.days[0].retained.length,1);approve(201,p,5000)
- req.comment=201;comments.get(201).user.id=9
+ req.comment=idFor(201);comments.get(201).user.id=9
  assert.throws(()=>transfer('PREPARE'),/AUTHOR/);comments.get(201).user.id=8
  comments.get(201).body+=' '
  assert.throws(()=>transfer('PREPARE'),/AUTHOR/);approve(201,p,5000)
  assert.throws(()=>transfer('PREPARE',{...req,until:now}),/TIME_SCOPE/)
- assert.throws(()=>transfer('PREPARE',{...req,comment:555}),/GITHUB_UNAVAILABLE/)
- githubReads.length=0;blockedRepo=true;
- assert.throws(()=>transfer('PREPARE'),/GITHUB_UNAVAILABLE_HTTP_403/);
- assert.equal(githubReads.length,1);blockedRepo=false;
- githubReads.length=0;comments.get(200).body+=' altered';
+ assert.throws(()=>transfer('PREPARE',{...req,comment:idFor(555)}),formMode?/FORM_UNAVAILABLE/:/GITHUB_UNAVAILABLE/)
+ approvalReads.length=0;blockedRepo=true;
+ assert.throws(()=>transfer('PREPARE'),formMode?/FORM_UNAVAILABLE_HTTP_403/:/GITHUB_UNAVAILABLE_HTTP_403/);
+ assert.equal(approvalReads.length,formMode?2:1);blockedRepo=false;
+ approvalReads.length=0;comments.get(200).body+=' altered';
  assert.throws(()=>transfer('PREPARE'),/AUTHOR/);
- assert.equal(githubReads.length,3);approve(200,{body:coldBody},now-coldApprovedAt);
- githubReads.length=0;
+ assert.equal(approvalReads.length,3);approve(200,{body:coldBody},now-coldApprovedAt);
+ if(formMode){
+  formVerified=false;assert.throws(()=>transfer('PREPARE'),/FORM_SETTINGS/);formVerified=true;
+  formPinDrift=true;assert.throws(()=>transfer('PREPARE'),/CHANNEL_DRIFT/);formPinDrift=false;db.set('portfolio_c46_owner_channel_v1',c(channel));
+  formPrivate=false;assert.throws(()=>transfer('PREPARE'),/FORM_OWNER/);formPrivate=true;
+  formRevision='changed';assert.throws(()=>transfer('PREPARE'),/FORM_SETTINGS/);formRevision=channel.revisionId;
+  formEdited=true;assert.throws(()=>transfer('PREPARE'),/AUTHOR_OR_PAYLOAD/);formEdited=false,formPinDrift=false;
+  req.comment='FORM_FIND';
+  formPage=true;assert.throws(()=>transfer('PREPARE'),/FORM_PAGE/);formPage=false;
+  formDuplicate=true;assert.throws(()=>transfer('PREPARE'),/FORM_MATCH/);formDuplicate=false;
+  assert.equal(read(route).mode,'LEGACY');
+ }
+ approvalReads.length=0;
  const prepared=transfer('PREPARE');req.seedRef=prepared.seedRef;
- assert.equal(githubReads.length,4);
- assert.equal(new Set(githubReads).size,4);
- assert.ok(githubReads[2].endsWith('/200')&&githubReads[3].endsWith('/201'));
- githubReads.length=0;
- assert.deepEqual(transfer('PREPARE').seedRef,prepared.seedRef);assert.equal(githubReads.length,4)
+ assert.equal(approvalReads.length,formMode?5:4);
+ assert.equal(new Set(approvalReads).size,formMode?5:4);
+ assert.ok(approvalReads[2].endsWith('/'+idFor(200))&&approvalReads.at(-1).endsWith('/'+idFor(201)));
+ req.comment=idFor(201);
+ approvalReads.length=0;
+ assert.deepEqual(transfer('PREPARE').seedRef,prepared.seedRef);assert.equal(approvalReads.length,4)
  assert.equal(prepared.executionAuthorized,false)
  assert.equal(read(route).mode,'LEGACY')
  const priorColdReads=x.fixtureColdReads.count,priorBodyReads=archiveReads;
  db.set(prefix+'c15_due_v1',c({recomputedClean:true}));
  archiveVersion='6';assert.throws(()=>transfer('PROPOSE_RELEASE'),/VERSION/);archiveVersion='5';
  db.set(prefix+'joint_market734_2026-12-30',c({state:'STARTED'}));assert.throws(()=>transfer('PROPOSE_RELEASE'),/HISTORICAL_IDENTITY/);db.delete(prefix+'joint_market734_2026-12-30');
- const release=transfer('PROPOSE_RELEASE');approve(202,release,1000);req.comment=202
+ const release=transfer('PROPOSE_RELEASE');approve(202,release,1000);req.comment=formMode?'FORM_FIND':202
  if(exercise==='horizon'){assert.throws(()=>transfer('DRAIN'),/OLD_INVOCATION_HORIZON/);assert.equal(read(route).mode,'LEGACY');return;}
- assert.throws(()=>transfer('DRAIN',{...req,comment:201}),/ACTION/)
- githubReads.length=0;assert.equal(transfer('DRAIN').status,'DRAINING');assert.equal(githubReads.length,4);
+ assert.throws(()=>transfer('DRAIN',{...req,comment:idFor(201)}),/ACTION/)
+ approvalReads.length=0;assert.equal(transfer('DRAIN').status,'DRAINING');assert.equal(approvalReads.length,formMode?5:4);req.comment=idFor(202);
  assert.equal(transfer('DRAIN').status,'DRAINING')
- githubReads.length=0;assert.equal(transfer('ACTIVATE').status,'ACTIVE');assert.equal(githubReads.length,4)
+ approvalReads.length=0;assert.equal(transfer('ACTIVATE').status,'ACTIVE');assert.equal(approvalReads.length,4)
  assert.equal(transfer('ACTIVATE').status,'ACTIVE');
  assert.equal(archiveReads,priorBodyReads);assert.equal(x.fixtureColdReads.count,priorColdReads);assert.ok(archiveMeta>0);
  let mailboxMedia=0,mailboxMetadata=0;
@@ -1145,7 +1193,7 @@ for(const exercise of [true,false,'mixed','official','horizon'])test(exercise+' 
  }
  const run=role=>x._ownerC46Runtime734_().callback(role,{triggerUid:roles[role]},assert.fail)
  assert.equal(run('CONTROL').status,'INERT')
- if(exercise){
+ if(exercise&&exercise!=='form-rollback'){
   const a=run('DISPATCH'),b=run('BACKUP'),d=run('DISPATCH');assert.equal(a.status,'CONTROLLED');
   if(mixed)assert.ok(['RESUME','BACKED_UP'].includes(b.financial.status));else assert.equal(b.financial.status,'BACKED_UP');assert.equal(d.status,'CONTROLLED');
   if(mixed){
@@ -1196,7 +1244,7 @@ for(const exercise of [true,false,'mixed','official','horizon'])test(exercise+' 
   }
   assert.throws(()=>transfer('PROPOSE_ROLLBACK'),/ROUTE|EFFECT/);return
  }
- const roll=transfer('PROPOSE_ROLLBACK');approve(203,roll,0);req.comment=203
+ const roll=transfer('PROPOSE_ROLLBACK');approve(203,roll,0);req.comment=formMode?'FORM_FIND':203
  assert.equal(transfer('ROLLBACK').status,'LEGACY')
 })
 
