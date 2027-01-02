@@ -534,15 +534,15 @@ test('C46 cold private archive resumes and restores from locator after primary l
  assert.throws(()=>review({...decision,scope:'ACTIVATE'}),/REVIEW/);
  assert.throws(()=>review({...decision,proposalSha:sha('changed')}),/REVIEW/);
  const files=new Map(),data=new Map(),cfg={epoch,externalFolderId:folder};
- let lose=true;
- const io={hash:sha,getMetadata:id=>id===folder?meta:files.get(id),readBytes:id=>data.get(id),
+ let lose=true,mediaReads=0;
+ const io={hash:sha,getMetadata:id=>id===folder?meta:files.get(id),readBytes:id=>{mediaReads++;return data.get(id)},
   findExact:name=>({complete:true,files:[...files.values()].filter(a=>a.name===name)}),
   create(name,text,parent){
    const id='synthetic_external_'+files.size,r={...meta,id,name,parents:[parent],version:'1'};
    files.set(id,r);data.set(id,text);
    if(lose){lose=false;throw Error('LOST_RESPONSE')}
    return r;
-  },findBatch(){throw Error()},readProofs:()=>[],commitProof:p=>data.has(p.externalId)};
+  },findBatch(names){return {complete:true,files:[...files.values()].filter(f=>names.includes(f.name))}},readProofs:()=>[],commitProof:p=>data.has(p.externalId)};
  const make=()=>x._c46ColdArchive734_(sha,cfg,x._makeC4Storage734_(io,cfg));
  const copy=()=>make().archive(value,()=>review(),review());
  assert.throws(copy,/LOST_RESPONSE/);
@@ -550,8 +550,10 @@ test('C46 cold private archive resumes and restores from locator after primary l
  f.files.clear();f.props.clear();
  const restore=()=>make().restore(locator,proposal.envelopeSha);
  assert.equal(c(restore().restored),c(opened));
+ const versions=()=>make().verifyVersions(locator,proposal.envelopeSha),before=mediaReads;
+ assert.equal(versions().versionsVerified,true);assert.equal(mediaReads-before,1);
  const [id]=files.keys(),prior=data.get(id);
- files.get(id).version='2';assert.throws(restore,/DRIFT/);
+ files.get(id).version='2';assert.throws(versions,/DRIFT/);assert.throws(restore,/DRIFT/);
  files.get(id).version='1';data.set(id,prior+' ');assert.throws(restore,/HASH/);
  data.delete(id);files.delete(id);assert.throws(restore,/METADATA/);
 });

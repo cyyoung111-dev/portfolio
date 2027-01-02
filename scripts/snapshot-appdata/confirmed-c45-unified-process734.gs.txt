@@ -1,5 +1,20 @@
 // C45 unified candidate, inactive. Reuses C4 immutable storage / rawPack /
  // packed financial runtime. No GAS trigger, new OAuth permission or live Writer.
+// Shared plan commitment and normal publication hold state. Keep old
+// no-hold plan identities unchanged; hold evidence is a distinct commitment,
+// never a no-position proof or an invented source receipt.
+function _c45PlanIdentity734_(p,h){
+ const body=[p.date,p.generation,p.previousPlanSha??null,p.inputStamp,p.specs,p.financeVersion,p.noDemandProof??null,p.reuseKeys??[]];
+ if(p.publicationHolds?.length)body.push(p.publicationHolds);
+ return h(body);
+}
+function _c45PublicationHolds734_(p){
+ const hs=p.publicationHolds??[],valid=Array.isArray(hs)&&hs.length<=128&&
+  hs.every(x=>x&&Object.keys(x).sort().join(',')==='asset,state'&&typeof x.asset==='string'&&x.asset&&
+   ['CLOSED','UNVERIFIED','CALENDAR_HELD','NO_CONTRACT','CONTRACT_HELD','CORRECTION_HELD'].includes(x.state))&&
+  new Set(hs.map(x=>x.asset)).size===hs.length&&hs.every(x=>!p.specs.some(s=>s.asset===x.asset));
+ return valid&&(!hs.length||!p.noDemandProof);
+}
 function _makeC45Unified734_(io,cfg,runtime){
  const c=_confirmedInputCanonical_,h=x=>io.hash(c(x)),same=(a,b)=>c(a)===c(b),day=_makeConfirmedCanonicalDayValidator_(),
   hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x),num=x=>Number.isSafeInteger(x)&&x>=0,
@@ -29,7 +44,7 @@ function _makeC45Unified734_(io,cfg,runtime){
  }
  function key(s){return h([s.asset,s.source,s.sourceDate,s.classId??null,s.contractSha,s.calendarSha])}
  function route(s){return h([s.source,s.route,s.contractSha,s.authorityGeneration])}
- function identity(p){return h([p.date,p.generation,p.previousPlanSha??null,p.inputStamp,p.specs,p.financeVersion,p.noDemandProof??null,p.reuseKeys??[]])}
+ function identity(p){return _c45PlanIdentity734_(p,h)}
  function validPlan(p){
   return p&&day(p.date)&&hex(p.inputStamp)&&hex(p.financeVersion)&&num(p.generation)&&p.generation>0&&
    Array.isArray(p.specs)&&p.specs.length<=128&&new Set(p.specs.map(key)).size===p.specs.length&&
@@ -38,11 +53,13 @@ function _makeC45Unified734_(io,cfg,runtime){
     ['OPEN','CARRY'].includes(s.session)&&(s.session==='CARRY'?s.sourceDate<=p.date&&!!s.carry:
      s.sourceDate===p.date&&num(s.firstDue)&&s.firstDue>=Date.parse(p.date+'T00:00:00+09:00')&&num(s.earliestObservation??s.firstDue)&&(s.earliestObservation??s.firstDue)>=Date.parse(p.date+'T00:00:00+09:00')&&(s.earliestObservation??s.firstDue)<=s.firstDue&&num(s.retryMs)&&s.retryMs>0&&num(s.costMs)&&s.costMs>0))&&
    (p.reuseKeys===undefined||(Array.isArray(p.reuseKeys)&&new Set(p.reuseKeys).size===p.reuseKeys.length&&p.reuseKeys.every(k=>p.specs.some(s=>key(s)===k))))&&
-   (p.specs.length>0||hex(p.noDemandProof))&&p.planSha===identity(p);
+   (p.specs.length>0||hex(p.noDemandProof)||integrated&&p.publicationHolds?.length>0)&&
+   (integrated?_c45PublicationHolds734_(p):!p.publicationHolds?.length)&&p.planSha===identity(p);
  }
  function get(date){const p=io.readPointer(date);return p?{pointer:p,body:page(p)}:null}
  function dueOf(b){
   if(b.items.every(i=>i.state==='VERIFIED')){
+   if(b.publicationHolds?.length)return max;
    const financial=b.finance?.status==='VERIFIED'?max:b.finance?.nextDue??0;
    return integrated&&b.valuation?.status!=='VERIFIED'?Math.min(financial,b.valuation?.nextDue??0):financial;
   }
@@ -91,8 +108,10 @@ function _makeC45Unified734_(io,cfg,runtime){
    return {key:k,spec:s,state:'READY',nextDue:s.firstDue,seq:old?.seq??0};
   });
   return save(prior?.pointer??null,{schema:'C45_DAY_V1',previous:prior?.pointer??null,date:p.date,planSha:p.planSha,generation:p.generation,inputStamp:p.inputStamp,
-   financeVersion:p.financeVersion,noDemandProof:p.noDemandProof??null,items,finance:{status:'READY',nextDue:0},
-   ...(integrated?{rawJobs:prior?.body.rawJobs??[],valuation:{status:'READY',nextDue:0,...(prior?.body.valuation?.ref||prior?.body.valuation?.priorRef?{priorRef:prior.body.valuation.ref??prior.body.valuation.priorRef}:{})}}:{})},g,'PLAN',ctx);
+   financeVersion:p.financeVersion,noDemandProof:p.noDemandProof??null,items,
+   ...(p.publicationHolds?.length?{publicationHolds:p.publicationHolds}:{}),
+   finance:p.publicationHolds?.length?{status:'WAIT_UNTIL',nextDue:max,reason:'PUBLICATION_HELD'}:{status:'READY',nextDue:0},
+   ...(integrated?{rawJobs:prior?.body.rawJobs??[],valuation:{status:p.publicationHolds?.length?'WAIT_UNTIL':'READY',nextDue:p.publicationHolds?.length?max:0,...(prior?.body.valuation?.ref||prior?.body.valuation?.priorRef?{priorRef:prior.body.valuation.ref??prior.body.valuation.priorRef}:{})}}:{})},g,'PLAN',ctx);
  }
  function normalize(v){
   if(v?.status===401||v?.status===403||v?.state==='BLOCKED'||v?.reason==='ROUTE_CONTRACT_HELD')return 'BLOCKED';
@@ -226,6 +245,7 @@ function _makeC45Unified734_(io,cfg,runtime){
   const b=x.body,ctx={date,planSha:b.planSha,generation:b.generation,...(control.inputStamp?{currentInputStamp:control.inputStamp}:{})};
   if(!check(g,'FINANCE',ctx))return {status:'BLOCKED'};
   if(b.finance?.status==='VERIFIED')return {status:'NO_CHANGE'};
+  if(b.publicationHolds?.length)return {status:'WAIT_UNTIL',reason:'PUBLICATION_HELD'};
   if(b.items.some(i=>i.state!=='VERIFIED')||io.financeFrontier()!==date)return {status:'WAIT_UNTIL'};
   if(integrated&&b.finance?.nextDue>io.now()&&b.finance?.inputStamp===(control.inputStamp??b.inputStamp))return {status:'WAIT_UNTIL'};
   function waiting(reason){
@@ -251,6 +271,7 @@ function _makeC45Unified734_(io,cfg,runtime){
   const b=x.body,ctx={date,planSha:b.planSha,generation:b.generation,currentInputStamp:control.inputStamp??b.inputStamp};
   if(!check(g,'VALUATION',ctx))return {status:'BLOCKED'};
   if(b.valuation?.status==='VERIFIED')return {status:'NO_CHANGE'};
+  if(b.publicationHolds?.length)return {status:'WAIT_UNTIL',reason:'PUBLICATION_HELD'};
   if(b.items.some(i=>i.state!=='VERIFIED'))return {status:'WAIT_UNTIL'};
   if(b.valuation?.nextDue>io.now()&&b.valuation?.inputStamp===ctx.currentInputStamp)return {status:'WAIT_UNTIL'};
   let v=null;
@@ -405,7 +426,7 @@ function _makeC45IndexedState734_(io,cfg){
   ok(day(b.date)&&Array.isArray(b.items),'DAY');
   let capture=max,finance=max,minSourceCost=max;const routes=new Map(),integrated=cfg.integration==='C46';
   if(b.finance?.status!=='VERIFIED'){
-   if(b.items.every(i=>i.state==='VERIFIED'))finance=b.finance?.nextDue??0;
+   if(b.items.every(i=>i.state==='VERIFIED'))finance=b.publicationHolds?.length?max:b.finance?.nextDue??0;
    else for(const i of b.items){
     if(i.state==='VERIFIED'||i.state==='BLOCKED')continue;
     if(i.attempt)capture=Math.min(capture,i.nextDue);
@@ -415,7 +436,7 @@ function _makeC45IndexedState734_(io,cfg){
   const base={capture,finance,earliest:b.finance?.status==='VERIFIED'?null:b.date,routes:[...routes.entries()].sort((a,b)=>a[0].localeCompare(b[0])),pending:b.finance?.status==='VERIFIED'?0:1};
   if(!integrated)return base;
   const jobs=b.rawJobs??[],pending=jobs.filter(j=>j.status!=='VERIFIED');
-  return {...base,minSourceCost,valuation:b.items.every(i=>i.state==='VERIFIED')&&b.valuation?.status!=='VERIFIED'?b.valuation?.nextDue??0:max,
+  return {...base,minSourceCost,valuation:!b.publicationHolds?.length&&b.items.every(i=>i.state==='VERIFIED')&&b.valuation?.status!=='VERIFIED'?b.valuation?.nextDue??0:max,
    valuationPending:b.valuation?.status==='VERIFIED'?0:1,
    latest:b.valuation?.status==='VERIFIED'?{date:b.date,ref:b.valuation.ref,state:'VERIFIED'}:b.valuation?.priorRef?{date:b.date,ref:b.valuation.priorRef,state:'STALE'}:null,
    rawPending:pending.length,rawDue:Math.min(max,...pending.map(j=>j.nextDue))};
@@ -520,19 +541,24 @@ function _makeC45IndexedState734_(io,cfg){
   const months=new Map(),dates=new Set();
   for(const p of plans){
    ok(day(p.date)&&!dates.has(p.date)&&p.generation===1&&!p.previousPlanSha&&!p.reuseKeys?.length&&
-    hex(p.financeVersion)&&hex(p.inputStamp)&&p.planSha===h([p.date,1,null,p.inputStamp,p.specs,p.financeVersion,p.noDemandProof??null,[]])&&
-    p.specs.length>0&&p.specs.length<=128,'PLAN');
+    hex(p.financeVersion)&&hex(p.inputStamp)&&Array.isArray(p.specs)&&_c45PublicationHolds734_(p)&&p.planSha===_c45PlanIdentity734_(p,h)&&
+    (p.specs.length>0||p.publicationHolds?.length||hex(p.noDemandProof))&&p.specs.length<=128,'PLAN');
    dates.add(p.date);
    const items=p.specs.map(s=>{
-    ok(s.date===p.date&&s.sourceDate===p.date&&s.session==='OPEN'&&s.asset&&s.source&&s.classId&&s.route&&
-     [s.contractSha,s.calendarSha,s.authorityGeneration].every(hex)&&num(s.firstDue)&&
-     s.firstDue>=Date.parse(p.date+'T00:00:00+09:00')&&num(s.costMs)&&s.costMs>0&&num(s.retryMs)&&s.retryMs>0,'SPEC');
-    return {key:h([s.asset,s.source,s.sourceDate,s.classId,s.contractSha,s.calendarSha]),spec:s,state:'READY',nextDue:s.firstDue,seq:0};
+    ok(s.date===p.date&&s.asset&&s.source&&s.classId&&s.route&&[s.contractSha,s.calendarSha,s.authorityGeneration].every(hex)&&
+     ['OPEN','CARRY'].includes(s.session)&&(s.session==='CARRY'?day(s.sourceDate)&&s.sourceDate<p.date&&s.carry?.kind==='rawReceiptSet'&&
+     hex(s.carry.sha)&&typeof io.verifySeedCarry==='function'&&io.verifySeedCarry(s)===true:
+     s.sourceDate===p.date&&num(s.firstDue)&&s.firstDue>=Date.parse(p.date+'T00:00:00+09:00')&&
+     num(s.costMs)&&s.costMs>0&&num(s.retryMs)&&s.retryMs>0),'SPEC');
+    return {key:h([s.asset,s.source,s.sourceDate,s.classId,s.contractSha,s.calendarSha]),spec:s,
+     state:s.session==='CARRY'?'VERIFIED':'READY',nextDue:s.session==='CARRY'?max:s.firstDue,seq:0,...(s.session==='CARRY'?{proof:s.carry}:{})};
    });
    ok(new Set(items.map(x=>x.key)).size===items.length,'DUPLICATE');
    const body={schema:'C45_DAY_V1',previous:null,date:p.date,planSha:p.planSha,generation:1,inputStamp:p.inputStamp,
-    financeVersion:p.financeVersion,noDemandProof:p.noDemandProof??null,items,finance:{status:'READY',nextDue:0},
-    rawJobs:[],valuation:{status:'READY',nextDue:0},nextDue:Math.min(...items.map(i=>i.nextDue))};
+    financeVersion:p.financeVersion,noDemandProof:p.noDemandProof??null,items,...(p.publicationHolds?.length?{publicationHolds:p.publicationHolds}:{}),
+    finance:p.publicationHolds?.length?{status:'WAIT_UNTIL',nextDue:max,reason:'PUBLICATION_HELD'}:{status:'READY',nextDue:0},
+    rawJobs:[],valuation:{status:p.publicationHolds?.length?'WAIT_UNTIL':'READY',nextDue:p.publicationHolds?.length?max:0},
+    nextDue:items.every(i=>i.state==='VERIFIED')?(p.publicationHolds?.length?max:0):Math.min(max,...items.map(i=>i.nextDue))};
    const month=p.date.slice(0,7),ref=put(body,g,'PREPARE',{});
    if(!months.has(month))months.set(month,[]);
    months.get(month).push({date:p.date,ref,summary:summary(body)});

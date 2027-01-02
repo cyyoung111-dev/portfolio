@@ -28,7 +28,7 @@ export function referenceUnit(){
 export function commissionUnit(active=false){
  const files={
   'c46-native734':'_c46Commission734_ _c46CommissionGrant734_ _c46GrantNamespace734_ _c46GrantRecordPort734_ _c46RetainedHandoff734_ _c46NativeRouteStore734_ _c46NativeProofPort734_ _c46LocalPinMetadata734_ _c46ReadRetained734_ _c46RetainedPreflight734_',
-  'c46-common-lineage734':'_makeConfirmedInstalledOwnerPorts_ _confirmedInstalledOwnerGasEnv734_',
+  'c46-common-lineage734':'_makeConfirmedInstalledOwnerPorts_ _confirmedInstalledOwnerGasEnv734_ _c46FinancialArchiveVersion734_',
   'c46-independent-lanes734':'_makeC46LineageAudit734_ _c46JointComponentAudit734_',
   'c4-storage734':'_makeC4Storage734_ _makeC4GasStorageTransport734_ _c41Wire734_ _c46IdStore734_ _c46IdSeed734_',
   'source-publication':'_issueJointCashRecord734_'+(active?' _jointCalendarDay734_':''),

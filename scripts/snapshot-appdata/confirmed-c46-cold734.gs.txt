@@ -58,10 +58,24 @@ function _c46ColdArchive734_(hash,cfg,storage){
   }
   guard();return save({schema:'C46_COLD_INDEX_V1',digest,parts,receipt});
  }
- function restore(locator,expected){
+ function readIndex(locator,expected){
   const index=load(locator);
   if(index.schema!=='C46_COLD_INDEX_V1'||index.digest!==expected||!Array.isArray(index.parts)||
     !index.parts.length||index.parts.length>512)fail('INDEX');
+  if(index.parts.some(x=>x.kind!==kind||!x.externalId||!x.externalVersion))fail('INDEX_PARTS');
+  return index;
+ }
+ function verifyVersions(locator,expected){
+  const index=readIndex(locator,expected);
+  const distinct=new Map();for(const r of index.parts){
+   const prior=distinct.get(r.sha);if(prior&&c(prior)!==c(r))fail('INDEX_PARTS');distinct.set(r.sha,r);
+  }
+  const refs=[...distinct.values()];
+  for(let i=0;i<refs.length;i+=16)if(storage.verifyExternalVersions(refs.slice(i,i+16))!==true)fail('VERSION');
+  return {versionsVerified:true,receipt:index.receipt};
+ }
+ function restore(locator,expected){
+  const index=readIndex(locator,expected);
   const text=index.parts.map(r=>{const p=load(r);if(typeof p.chunk!=='string')fail('PART');return p.chunk}).join('');
   if(hash(text)!==expected)fail('COVERAGE');
   const value=JSON.parse(text);
@@ -71,7 +85,7 @@ function _c46ColdArchive734_(hash,cfg,storage){
      hash(c(value.projection.body))!==value.projection.sha)fail('RESTORE');
   return {restored,value,receipt:index.receipt};
  }
- return {archive,restore};
+ return {archive,restore,verifyVersions};
 }
 
 // Only the interactive owner of the private destination can review an
@@ -173,6 +187,11 @@ function _c46ColdRecover734_(cfg,proposal,locator,internal=false){
  if(proposal.project!==cfg.projectId||proposal.folderSha!==h(cfg.externalFolderId)||
     proposal.executionAuthorized!==false||proposal.scope!=='C46_PRIVATE_ARCHIVE_ONLY')deny();
  const pack=_c46ColdArchive734_(io.hash,readCfg,_makeC4Storage734_(io,readCfg));
+ if(internal==='VERSIONS_ONLY'){
+  const result=pack.verifyVersions(locator,proposal.envelopeSha),receipt=result.receipt;
+  if(result.versionsVerified!==true||receipt?.proposalSha!==h(proposal)||receipt.scope!==proposal.scope||receipt.executionAuthorized!==false)deny();
+  return result;
+ }
  const {restored,value,receipt}=pack.restore(locator,proposal.envelopeSha);
  if(receipt?.proposalSha!==h(proposal)||receipt.scope!==proposal.scope||receipt.executionAuthorized!==false||
     proposal.baselineSha!==value.projection.sha||proposal.runtimeBodySha!==value.projection.body.runtimeBodySha||

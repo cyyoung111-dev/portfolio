@@ -724,8 +724,7 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo,hando
    v.projection.oldHeadSha===first.native.headSha&&v.projection.sourceGeneration===first.head.input.seq&&
    same(v.projection.roles.old,first.old)&&v.projection.activeWriterCount===1&&
    owner.verifyCurrentRead(v,req,first)===true&&!first.cap.controlChanged()&&same(first.head,port.getHead())&&port.getPending()===null,'CURRENT_BINDING');
-  const backup=ownerIo.openExternalBackup(first.store);
-  ok(typeof backup.verifyFinancialArchiveVersion==='function'&&backup.verifyFinancialArchiveVersion(archiveRef)===true,'ARCHIVE_VERSION');
+  ok(_c46FinancialArchiveVersion734_(first.store,archiveRef,legacyCfg.epoch),'ARCHIVE_VERSION');
   active={req,first,value:c(v)};return v;
  }
  function captureRead(req){
@@ -742,8 +741,7 @@ function _makeC46NativeReadConnection734_(legacyCfg,cfg,owner,port,ownerIo,hando
   if(!active||!same(cap.native,active.first.native)||!capture.stillCurrent(cap))return false;
   const next=nativeRead(active.req);
   if(!same(next.native,active.first.baseNative)||!same(next.currentSchedule,active.first.currentSchedule)||active.first.cap.controlChanged())return false;
-  const backup=ownerIo.openExternalBackup(next.store);
-  return typeof backup.verifyFinancialArchiveVersion==='function'&&backup.verifyFinancialArchiveVersion(active.first.archiveRef)===true;
+  return _c46FinancialArchiveVersion734_(next.store,active.first.archiveRef,legacyCfg.epoch);
  }
  function readSection(req,cap,node,parents){
   ok(active&&same(req,active.req)&&same(cap.native,active.first.native)&&owner.verifyReadPermit(req,legacyCfg)===true,'SECTION_SCOPE');

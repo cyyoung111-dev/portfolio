@@ -3432,14 +3432,18 @@ test('C46 native compact connection derives owner scope, actual three roles and 
  const triggers=[{handler:'runConfirmedC15Dispatcher734',uid:'D',eventType:'CLOCK'},{handler:'ownerRefreshSingleWriterClock734',uid:'legacy-control',eventType:'CLOCK'},{handler:'runConfirmedPortableBackup2230',uid:'B',eventType:'CLOCK'}];
  const port={hash,bytes:x=>x.length,getHead:()=>clone(head),getPending:()=>pending,lock:fn=>fn(),readObject:()=>{throw Error('UNEXPECTED_FINANCIAL_READ')}};
  const ownerIo={withVerifiedReadFence:fn=>{leaseReads++;return fn()},readOwnerControl:()=>({ownerVerified:true,projectId:'project',epoch:legacy.epoch,routeActive:true,newWritersOpen:true,legacyExcluded:true}),
-  readBackupPolicy:()=>({folderId:'private-folder',seed:{epoch:legacy.epoch,revision:1},retention:'KEEP_ALL_UNTIL_OWNER_REVIEW'}),
+  readBackupPolicy:()=>({folderId:'private-folder-12345',seed:{epoch:legacy.epoch,revision:1},retention:'KEEP_ALL_UNTIL_OWNER_REVIEW'}),
   readBackupEvidenceCapture:()=>{reads++;return {roots:modified?[...roots,ref('dividend-history','new')]:roots,pendingMarketReceipts:pendingRefs,hash,read:r=>({name:r.name,text:receipt}),controlChanged:()=>false}},
-  listOwnerTriggers:()=>clone(triggers),openExternalBackup:()=>({verifyFinancialArchiveVersion:r=>{versionReads++;return r.version===version},read:()=>{throw Error('UNEXPECTED_ARCHIVE_MEDIA')}}),now:f.io.now};
+  listOwnerTriggers:()=>clone(triggers),openExternalBackup:()=>({read:()=>{throw Error('UNEXPECTED_ARCHIVE_MEDIA')}}),now:f.io.now};
  const owner={...f.io,verifyArchiveRef:()=>true,verifyReadPermit:()=>!denied,
   deriveCurrent:(r,b)=>{derive++;const v=clone(f.live);v.schema='C46_COMMON_CURRENT_V1';v.checkedAt=f.io.now();v.originalArchiveRef=archiveRef;v.projection.native={...b.native,archiveVersionSha:hash(c(archiveRef))};v.projection.oldHeadSha=b.native.headSha;v.projection.roles.old=b.old;return v},
   verifyCurrentRead:(v,r,b)=>v.projection.native.headSha===hash(c(b.head))};
  let rawVersion='1';
- ctx.Drive={Files:{list:q=>{
+ vm.runInContext(load('confirmed-c46-common-lineage734').match(/^function _c46FinancialArchiveVersion734_\([\s\S]*?^}/m)[0],ctx);
+ ctx.Drive={Files:{get(id){
+  if(id==='private-folder-12345')return {id,mimeType:'application/vnd.google-apps.folder',ownedByMe:true,shared:false,trashed:false,spaces:['drive']};
+  assert.equal(id,archiveRef.id);versionReads++;return {...archiveRef,version,parents:['private-folder-12345'],ownedByMe:true,shared:false,trashed:false,spaces:['drive']};
+ },list:q=>{
   assert.equal(q.spaces,'appDataFolder');assert.ok(q.q.includes(pendingRefs[0].ref.name));
   return {files:pendingRefs.map(({ref:r})=>({name:r.name,id:r.id,version:rawVersion,sha256Checksum:r.sha,trashed:false,spaces:[q.spaces]}))};
  }}};

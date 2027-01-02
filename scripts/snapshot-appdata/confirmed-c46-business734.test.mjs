@@ -70,9 +70,9 @@ test('native lease rejects unapproved successors, broadened operations and ambig
  assert.throws(()=>run('DISPATCH'),/GRANT/);
  assert.equal(JSON.parse(db.get(base+'control')).revision,1);
 });
-function seeded(append=false,through=null,mixed=false){
+function seeded(append=false,through=null,mixed=false,anchorDate='2026-12-29'){
  const f=setup(),{x,c,h,cfg,legacy,base,terms,pin,write,db}=f,files=new Map(),max=Number.MAX_SAFE_INTEGER;
- const date='2026-12-30',prev='2026-12-29',asset='005930',epoch=cfg.epoch,asOf=through??date;
+ const date='2026-12-30',prev=anchorDate,asset='005930',epoch=cfg.epoch,asOf=through??date;
  const month=date.slice(0,7),codeRows=[[asset,'Domestic','주식','','KRW','KRX']];
  const ledger=[[prev,'buy','','Domestic',asset,2,100,'주식','',0,'','','','trade-native-1']];
  if(append)ledger.push([date,"buy","","Domestic",asset,1,100,"주식","",0,"","","",append==='duplicate'?'trade-native-1':'trade-native-2']);
@@ -218,7 +218,8 @@ test('year boundary requires matching provider interval, skips closure, preserve
  rules.sessions.shift();rules.sessions.push({date,kind:'VALUATION',markets:{KRX:{date,sourceDate:date,session:'OPEN',publishAfter:at}}});
  const bundle=structuredClone(f.bundle);bundle.inputs.ledger.asOf=date;
  const compile=old=>f.x._c46RollingDays734_(rules,bundle,f.stamp,at,{identity:f.h,key:f.h},()=>old,hash);
- assert.equal(compile(null).length,0);
+ const held=compile(null);assert.equal(held.length,1);assert.equal(held[0].plan.date,date);
+ assert.equal(held[0].plan.specs.length,0);assert.equal(held[0].holds[0].state,'NO_CONTRACT');assert.equal(held[0].plan.noDemandProof,undefined);
  const k=rules.catalog[0];
  rules.catalog.push({...k,contract:{...k.contract,validFrom:'2027-01-01',validUntil:'2027-02-01',until:at+86400000}});
  const [d]=compile(null);
@@ -936,9 +937,21 @@ test('C46 owner epoch brackets renewal once and fences DRAIN against subsequent 
  const stale=scenario();stale.set('c15_change_epoch',3);assert.equal(stale.drain(stale.sample()),false)
 })
 
-for(const exercise of [true,false])test(exercise+' C46 owner transfer through compiled entry, review, prepare, release, rollback and callbacks',async()=>{
+for(const exercise of [true,false,'mixed'])test(exercise+' C46 owner transfer through compiled entry, review, prepare, release, rollback and callbacks',async()=>{
  const {commissionUnit}=await import('./confirmed-c46-commission734.mjs')
- const f=fixedIdFixture(),{x,c,h,env,db,legacy,cfg,base,now,terms,bundle}=f
+ const mixed=exercise==='mixed',f=fixedIdFixture(mixed?seeded(false,'2027-01-04',false,'2026-12-28'):seeded()),{x,c,h,env,db,legacy,cfg,base,now,terms,bundle}=f;
+ const required=mixed?['2026-12-29','2026-12-30','2026-12-31','2027-01-02','2027-01-03','2027-01-04']:[terms.days[0].plan.date];
+ if(mixed){
+  const original=terms.days[0],v=original.contracts[0],stamp=original.plan.inputStamp;
+  const rules=terms.rolling={schema:'C46_CALENDAR_V1',from:required[0],through:required.at(-1),financeVersion:original.plan.financeVersion,
+   masterSha:original.masterSha,calendarEvidenceSha:h('reviewed mixed calendar'),allowAppend:true,allowClosedCutoff:true,
+   sessions:required.map((date,i)=>({date,kind:[3,4].includes(i)?'CLOSED':'VALUATION',markets:{KRX:[2,3,4].includes(i)?
+    {date,session:'CLOSED'}:i===5?{date,session:'UNVERIFIED'}:{date,sourceDate:date,session:'NOT_PUBLISHED',publishAfter:Date.parse(date+'T16:00:00+09:00')}}})),
+   catalog:[{contract:{...v.contract,validUntil:'2027-01-05'},market:'KRX',route:v.spec.route,authorityGeneration:v.spec.authorityGeneration,retryMs:60000,costMs:5000}]};
+  terms.days=x._c46RollingDays734_(rules,bundle,stamp,now,{identity:p=>x._c45PlanIdentity734_(p,h),key:h},()=>null,hash);
+  assert.deepEqual(Array.from(terms.days,d=>d.plan.date),[required[0],required[1],required[2],required[5]]);
+  assert.equal(terms.days[2].holds[0].state,'CLOSED');assert.equal(terms.days[3].holds[0].state,'UNVERIFIED');
+ }
  const prefix='confirmed_install_'+legacy.epoch+'_',route='portfolio_c46_operating_route_v1',read=k=>JSON.parse(db.get(k))
  const roles=read(route).roles,head=read('confirmed_input_v1_'+legacy.epoch+'_head')
  for(const k of [base+'index',base+'control','portfolio_c4_'+cfg.epoch+'_control'])db.delete(k)
@@ -970,7 +983,7 @@ for(const exercise of [true,false])test(exercise+' C46 owner transfer through co
  _confirmedInstalledOwnerGasEnv734_=()=>fixtureEnv;
  _c46ReadEpoch734_=()=>()=>({basis:fixtureBasis,all:PropertiesService.getScriptProperties().getProperties()});
  _c46ColdProjection734_=()=>fixtureProjection;
- _c46ColdRecover734_=()=>fixtureCopy;
+ _c46ColdRecover734_=(cfg,p,l,mode)=>{if(mode==='VERSIONS_ONLY')return {versionsVerified:true};fixtureColdReads.count++;return fixtureCopy};
  _openConfirmedPortableBackup_=()=>fixtureCopy.restored;
  const realPorts=_makeConfirmedInstalledOwnerPorts_;
  _makeConfirmedInstalledOwnerPorts_=e=>{const p=realPorts(e);Object.assign(p.ownerIo,fixtureBackup);return p};
@@ -990,20 +1003,26 @@ for(const exercise of [true,false])test(exercise+' C46 owner transfer through co
  const approve=(id,p,offset)=>{const at=new Date(now-offset).toISOString();comments.set(id,{id,user:{...user},author_association:'OWNER',body:p.body,created_at:at,updated_at:at,
   issue_url:'https://api.github.com/repos/owner/demo/issues/1000',html_url:'https://github.com/owner/demo/issues/1000#issuecomment-'+id})}
  const at=terms.days[0].plan.date,groups=Array.from({length:15},(_,i)=>({position:i,ack:[4,1,0].includes(i),deferred:i===6}))
- const projection={body:{head,history:{prior:previous},runtimeBodySha:hash(x._ownerC46Runtime734_.toString()),handoff:{body:{requiredDates:[at],groups,deferred:6}}}}
+ const projection={body:{head,history:{prior:previous},runtimeBodySha:hash(x._ownerC46Runtime734_.toString()),handoff:{body:{requiredDates:required,groups,deferred:6}}}}
  const source=x._confirmedInputManifest_(bundle,hash).source
  const inputs=Object.fromEntries(Object.entries(bundle.inputs).map(([k,v])=>[k,Array.isArray(v.data)?v.data.filter(r=>r[k==='fundUnits'?3:0]<at):v.data]))
- const prev='2026-12-29',rows=x._makeC4CheckpointCalculator734_('C4_MONTH734')({date:prev,kind:'DAILY_CLOSE',calculationVersion:bundle.calculationVersion,manifest:{components:bundle.inputs},inputs,includeAttribution:true,c4Month:'2026-12',c4Opening:null,c4Genesis:true,c4Seal:false,c4NavGroups:[]}).rows
+ const prev=mixed?'2026-12-28':'2026-12-29',rows=x._makeC4CheckpointCalculator734_('C4_MONTH734')({date:prev,kind:'DAILY_CLOSE',calculationVersion:bundle.calculationVersion,manifest:{components:bundle.inputs},inputs,includeAttribution:true,c4Month:'2026-12',c4Opening:null,c4Genesis:true,c4Seal:false,c4NavGroups:[]}).rows
  const snapshot={source,rows,digest:hash(JSON.stringify(rows))}
  projection.body.handoff.body.snapshotDigest=snapshot.digest;projection.sha=h(projection.body)
- const restored={bundle,head,archiveSha:h('archive'),snapshot,readOnly:true},archive={id:'private_archive_734',name:'backup',sha:restored.archiveSha}
- const r=f.file('publication',{scope:'fixture'}),required=[r],body={schema:'C46_REQUIRED_REFERENCE_PLAN_V1',epoch:legacy.epoch,requiredCount:1,requiredSha:h(required),missingRequired:[],rows:inventory.map(p=>({...p,required:false}))}
+ const restored={bundle,head,archiveSha:h('archive'),snapshot,readOnly:true},archive={id:'private_archive_734',name:'portfolio-backup-'+legacy.epoch+'-'+restored.archiveSha+'.json',sha:restored.archiveSha}
+ const r=f.file('publication',{scope:'fixture'}),requiredRefs=[r],body={schema:'C46_REQUIRED_REFERENCE_PLAN_V1',epoch:legacy.epoch,requiredCount:1,requiredSha:h(requiredRefs),missingRequired:[],rows:inventory.map(p=>({...p,required:false}))}
  body.inventorySha=h(body.rows)
- const plan={...body,required,planSha:h(body),readOnly:true,activationAuthorized:false}
+ const plan={...body,required:requiredRefs,planSha:h(body),readOnly:true,activationAuthorized:false}
+ x.fixtureColdReads={count:0};
  x.fixtureCopy={restored,value:{projection,retained:{legacyRetention:retention},plan,evidence:[{ref:r,text:oldRead(r).text}]}}
- x.fixtureEnv=env;x.fixtureProjection=projection;x.fixtureBasis={view:{head},a:{expiresAt:now+900000,consumerSha:h('old')},roles,until:now+700000}
+ x.fixtureEnv=env;x.fixtureProjection=projection;x.fixtureBasis={view:{head,pending:false},dueStatus:'POINTER_MISMATCH',inventory:x._snapshotGasOwnerTriggerInventory_(),a:{expiresAt:now+900000,consumerSha:h('old')},roles,until:now+700000}
+ let archiveReads=0,archiveVersion='5',archiveMeta=0;
+ const oldMeta=x.Drive.Files.get;
+ x.Drive.Files.get=(id,...args)=>id===archive.id?(archiveMeta++,{id,name:archive.name,version:archiveVersion,parents:[cfg.externalFolderId],ownedByMe:true,shared:false,trashed:false,spaces:['drive']}):oldMeta(id,...args);
+ // Match the actual installed old owner port. It has an exact versioned
+ // read, but no verifyFinancialArchiveVersion method of its own.
  x.fixtureBackup={withVerifiedReadFence:fn=>fn(),readBackupPolicy:()=>({folderId:cfg.externalFolderId}),openExternalBackup:()=>({
-  findFinancialArchive:()=>archive,read:()=>({name:archive.name,version:'5',text:'{}'}),verifyFinancialArchiveVersion:r=>r.sha===archive.sha&&r.version==='5'})}
+  findFinancialArchive:()=>archive,read:()=>{archiveReads++;return {name:archive.name,version:archiveVersion,text:'{}'}}})}
  const proposal={baselineSha:projection.sha,runtimeBodySha:projection.body.runtimeBodySha,consumerSha:h('old'),ceiling:now+900000}
  const req={proposal,locator:{sha:h('locator')},terms,from:now-10000,until:now+300000}
  const transfer=(a,v=req)=>x._ownerC46Runtime734_().transfer(a,v)
@@ -1018,15 +1037,30 @@ for(const exercise of [true,false])test(exercise+' C46 owner transfer through co
  assert.deepEqual(transfer('PREPARE').seedRef,prepared.seedRef)
  assert.equal(prepared.executionAuthorized,false)
  assert.equal(read(route).mode,'LEGACY')
+ const priorColdReads=x.fixtureColdReads.count,priorBodyReads=archiveReads;archiveVersion='6';assert.throws(()=>transfer('PROPOSE_RELEASE'),/VERSION/);archiveVersion='5';
  const release=transfer('PROPOSE_RELEASE');approve(202,release,1000);req.comment=202
  assert.throws(()=>transfer('DRAIN',{...req,comment:201}),/ACTION/)
  assert.equal(transfer('DRAIN').status,'DRAINING')
  assert.equal(transfer('DRAIN').status,'DRAINING')
  assert.equal(transfer('ACTIVATE').status,'ACTIVE')
- assert.equal(transfer('ACTIVATE').status,'ACTIVE')
+ assert.equal(transfer('ACTIVATE').status,'ACTIVE');
+ assert.equal(archiveReads,priorBodyReads);assert.equal(x.fixtureColdReads.count,priorColdReads);assert.ok(archiveMeta>0);
  const run=role=>x._ownerC46Runtime734_().callback(role,{triggerUid:roles[role]},assert.fail)
  assert.equal(run('CONTROL').status,'INERT')
- if(exercise){const a=run('DISPATCH'),b=run('BACKUP'),d=run('DISPATCH');assert.equal(a.status,'CONTROLLED');assert.equal(b.financial.status,'BACKED_UP');assert.equal(d.status,'CONTROLLED');assert.throws(()=>transfer('PROPOSE_ROLLBACK'),/ROUTE|EFFECT/);return}
+ if(exercise){
+  const a=run('DISPATCH'),b=run('BACKUP'),d=run('DISPATCH');assert.equal(a.status,'CONTROLLED');assert.equal(b.financial.status,'BACKED_UP');assert.equal(d.status,'CONTROLLED');
+  if(mixed){
+   const rootIndex=JSON.parse(db.get(base+'index')),body=JSON.parse(f.client().readLocal(rootIndex.index)).body;
+   const days=body.months.flatMap(m=>JSON.parse(f.client().readLocal(m.ref)).body.days.map(d=>JSON.parse(f.client().readLocal(d.ref)).body));
+   assert.deepEqual(days.map(d=>d.date).sort(),[required[0],required[1],required[2],required[5]]);
+   assert.equal(days.find(d=>d.date===required[2]).publicationHolds[0].state,'CLOSED');
+   assert.equal(days.find(d=>d.date===required[5]).publicationHolds[0].state,'UNVERIFIED');
+   assert.ok(days.filter(d=>d.publicationHolds?.length).every(d=>d.finance.status==='WAIT_UNTIL'&&d.valuation.status==='WAIT_UNTIL'&&d.items.length===0&&!d.noDemandProof));
+   assert.deepEqual(read('confirmed_input_v1_'+legacy.epoch+'_head'),head);
+   assert.deepEqual(read(route).roles,roles);assert.equal(env.listBackupCollectionReceipts().length,38);
+  }
+  assert.throws(()=>transfer('PROPOSE_ROLLBACK'),/ROUTE|EFFECT/);return
+ }
  const roll=transfer('PROPOSE_ROLLBACK');approve(203,roll,0);req.comment=203
  assert.equal(transfer('ROLLBACK').status,'LEGACY')
 })

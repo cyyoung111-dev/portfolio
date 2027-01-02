@@ -24,6 +24,34 @@ function _c46TransferReview734_(channel,binding,comment,now,hash,read){
   a.created_at===a.updated_at&&Number.isSafeInteger(at)&&at>=from&&at<=now&&at<until,'AUTHOR_OR_PAYLOAD');
  return {schema:'C46_OWNER_DECISION_V1',binding,digest,body,comment,approvedAt:at,channel,link:a.html_url};
 }
+// Reconcile every historical obligation with the reviewed publication
+// calendar. A fully closed valuation date is not a zero-price valuation,
+// and its original obligation remains in the bound historical projection.
+function _c46TransferDates734_(required,terms,hash){
+ const c=_confirmedInputCanonical_,h=x=>hash(c(x)),day=_makeConfirmedCanonicalDayValidator_();
+ const ok=(x,k)=>{if(!x)throw Error('C46_TRANSFER_'+k)};
+ ok(Array.isArray(required)&&new Set(required).size===required.length&&required.every(day)&&Array.isArray(terms.days),'DATES');
+ const sessions=new Map(),rules=terms.rolling;
+ if(rules){
+  ok(rules.schema==='C46_CALENDAR_V1'&&day(rules.from)&&day(rules.through)&&rules.from<=rules.through&&/^[a-f0-9]{64}$/.test(rules.calendarEvidenceSha||'')&&Array.isArray(rules.sessions),'CALENDAR');
+  for(const s of rules.sessions){
+   ok(day(s.date)&&s.date>=rules.from&&s.date<=rules.through&&!sessions.has(s.date)&&['CLOSED','VALUATION'].includes(s.kind),'CALENDAR_DATE');sessions.set(s.date,s);
+  }
+ }
+ const closedDates=[],dates=[];
+ for(const d of required){
+  const s=sessions.get(d);
+  if(s?.kind==='CLOSED'){
+   // Reject internally contradictory market entries; do not infer a
+   // closure when any named market is open/published/unverified.
+   ok(Object.values(s.markets??{}).every(m=>m?.date===d&&m.session==='CLOSED'),'CLOSED_CONFLICT');
+   closedDates.push({date:d,calendarSha:h(s),evidenceSha:rules.calendarEvidenceSha});
+  }else dates.push(d);
+ }
+ dates.sort();closedDates.sort((a,b)=>a.date.localeCompare(b.date));
+ ok(c(terms.days.map(d=>d.plan.date).sort())===c(dates),'TARGETS');
+ return {dates,closedDates};
+}
 function _c46OwnerTransfer734_(action,request){
  const env=_confirmedInstalledOwnerGasEnv734_(),c=_confirmedInputCanonical_,hash=env.hash,h=x=>hash(c(x));
  const ok=(v,k)=>{if(!v)throw Error('C46_TRANSFER_'+k)};
@@ -37,8 +65,20 @@ function _c46OwnerTransfer734_(action,request){
  const prior=JSON.parse(all[root+'c46_release_ref']),original=_readJointCashRecord734_(env,legacy,prior,'c46-release-734');
  const cfg={...original.config,scope:'C45_ISOLATED734'},store=_c46NativeRouteStore734_(cfg,basis.roles);
  const {proposal,locator,from,until,terms}=request;
- const cold=_c46ColdRecover734_(cfg,proposal,locator,true);
- const previous=cold.value.projection.body.history.prior;
+ const switching=!['PROPOSE','PREPARE'].includes(action);
+ let archiveRef,restored,priorSeed=null,priorPreparation=null,cold,previous,copy;
+ if(switching){
+  priorSeed=_readJointCashRecord734_(env,legacy,request.seedRef,'c46-seed-734');
+  priorPreparation=_readJointCashRecord734_(env,legacy,priorSeed.ref,'c46-transfer-734');
+  const b=priorPreparation.binding;
+  ok(b?.scope==='PREPARE'&&priorPreparation.digest===h(b)&&c(b.locator)===c(locator)&&c(b.proposal)===c(proposal)&&
+    b.termsSha===h(terms)&&b.copy&&b.previousRoute,'ARCHIVE_PROOF');
+  ok(_c46ColdRecover734_(cfg,proposal,locator,'VERSIONS_ONLY').versionsVerified===true,'COPY_VERSION');
+  previous=b.previousRoute;copy=b.copy;
+ }else{
+  cold=_c46ColdRecover734_(cfg,proposal,locator,true);previous=cold.value.projection.body.history.prior;
+  copy={headSha:h(cold.restored.head),snapshotDigest:cold.restored.snapshot.digest,archiveSha:cold.restored.archiveSha};
+ }
  ok(c(store.read())===c(state)&&!Object.keys(state.claims).length&&
    previous.mode==='LEGACY'&&previous.binding===null&&!previous.transferSha,'QUIET');
  const {mode,revision,binding:routeBinding,transferSha,transferBase,...identity}=state;
@@ -48,26 +88,37 @@ function _c46OwnerTransfer734_(action,request){
  const projection=_c46ColdProjection734_(env,legacy,basis,previous,all);
  ok(proposal.baselineSha===projection.sha&&proposal.runtimeBodySha===projection.body.runtimeBodySha&&
   proposal.consumerSha===basis.a.consumerSha&&proposal.ceiling===basis.a.expiresAt,'BASELINE');
- const copy={headSha:h(cold.restored.head),snapshotDigest:cold.restored.snapshot.digest,archiveSha:cold.restored.archiveSha};
  ok(copy.headSha===h(basis.view.head)&&copy.snapshotDigest===projection.body.handoff.body.snapshotDigest,'COPY');
- const backup=installed.ownerIo.withVerifiedReadFence(()=>installed.ownerIo.openExternalBackup(installed.ownerIo.readBackupPolicy()));
- const found=backup.findFinancialArchive(legacy.epoch,copy.archiveSha);
- ok(found,'FINANCIAL_ARCHIVE');
- const file=backup.read(found,true),archiveRef={...found,version:file.version};
- ok(file.name===found.name&&backup.verifyFinancialArchiveVersion(archiveRef),'VERSION');
- const restored=_openConfirmedPortableBackup_(JSON.parse(file.text),hash);
- ok(restored.archiveSha===copy.archiveSha&&h(restored.head)===copy.headSha&&restored.snapshot.digest===copy.snapshotDigest,'RESTORE');
- const dates=projection.body.handoff.body.requiredDates;
- ok(Array.isArray(terms.days)&&c(terms.days.map(d=>d.plan.date).sort())===c(dates)&&
-   terms.policy.until<=basis.a.expiresAt&&terms.policy.until>env.now()&&terms.policy.roles.dispatch===state.roles.DISPATCH&&
+ const policy=installed.ownerIo.withVerifiedReadFence(()=>installed.ownerIo.readBackupPolicy());
+ ok(policy.folderId===cfg.externalFolderId,'BACKUP_FOLDER');
+ if(switching){
+  // PREPARE already proved exact restored bytes, archived identity and
+  // immutable version. Use that record, plus a fresh scoped metadata check,
+  // rather than fetch the same financial archive again for release/rollback.
+  ok(priorPreparation.binding.archiveRef?.sha===copy.archiveSha&&priorPreparation.binding.projectionSha===projection.sha,'ARCHIVE_PROOF');
+  archiveRef=priorPreparation.binding.archiveRef;
+  ok(_c46FinancialArchiveVersion734_(policy,archiveRef,legacy.epoch),'VERSION');
+ }else{
+  const backup=installed.ownerIo.withVerifiedReadFence(()=>installed.ownerIo.openExternalBackup(policy));
+  const found=backup.findFinancialArchive(legacy.epoch,copy.archiveSha);
+  ok(found,'FINANCIAL_ARCHIVE');
+  const file=backup.read(found,true);archiveRef={...found,version:file.version};
+  ok(file.name===found.name&&_c46FinancialArchiveVersion734_(policy,archiveRef,legacy.epoch),'VERSION');
+  restored=_openConfirmedPortableBackup_(JSON.parse(file.text),hash);
+ }
+ ok(switching||(restored.archiveSha===copy.archiveSha&&h(restored.head)===copy.headSha&&restored.snapshot.digest===copy.snapshotDigest),'RESTORE');
+ const originalDates=projection.body.handoff.body.requiredDates,{dates,closedDates}=_c46TransferDates734_(originalDates,terms,hash);
+ ok(terms.policy.until<=basis.a.expiresAt&&terms.policy.until>env.now()&&terms.policy.roles.dispatch===state.roles.DISPATCH&&
    terms.policy.roles.backup===state.roles.BACKUP,'TARGETS');
- const stamp=h({epoch:legacy.epoch,ref:restored.head.input});
+ const stamp=h({epoch:legacy.epoch,ref:basis.view.head.input});
  for(const d of terms.days){
-  ok(d.plan.inputStamp===stamp&&d.plan.specs.length&&!d.holds?.length,'INPUT');
-  _c46NativeDemand734_(d,restored.bundle,hash);
+  ok(d.plan.inputStamp===stamp&&d.plan.generation===1&&!d.plan.previousPlanSha&&!d.plan.reuseKeys?.length&&
+   _c45PublicationHolds734_(d.plan)&&d.plan.planSha===_c45PlanIdentity734_(d.plan,h)&&Array.isArray(d.contracts)&&
+   d.contracts.length===d.plan.specs.length&&d.contracts.every((v,i)=>_c46NativeDayContract734_(d.plan,v,i,hash)),'INPUT');
+  if(!switching)_c46NativeDemand734_(d,restored.bundle,hash);
  }
  ok(!terms.days.some(d=>d.contracts.some(x=>x.spec.source==='KMB'&&!_c46MarAdapter734_(x.contract,x.spec.sourceDate))),'UNREVIEWED_FX');
- const retention=cold.value.retained.legacyRetention;
+ const retention=switching?priorPreparation.binding.retention:cold.value.retained.legacyRetention;
  ok(c(retention.pin.indexRef)===c(state.retainedRef)&&retention.pin.fromSha===state.candidateSha&&
    retention.pin.folderId===cfg.externalFolderId&&retention.pin.verifierSha===cfg.verifierSha&&
    c(retention.pin.idBinding)===c(cfg.idBinding)&&c(retention.pin.checkpointRef)===c(JSON.parse(all[root+'backup_evidence_checkpoint_v1'])),'RETENTION');
@@ -76,16 +127,16 @@ function _c46OwnerTransfer734_(action,request){
  const inv=_c46LegacyInventory734_(legacy,cfg,{hash,readLocal:local.readLocal,inventory:()=>env.listBackupCollectionReceipts(root),
   checkpoint:()=>JSON.parse(env.get(root+'backup_evidence_checkpoint_v1'))},retention.pin);
  ok(inv.anchorSha===retention.anchorSha,'INVENTORY');
- const coverage=_c46ColdCoverage734_(legacy,cfg,hash,cold.value,retention,env.listBackupCollectionReceipts(root));
- const binding={retention,scope:'PREPARE',from,until,ceiling:Math.min(basis.a.expiresAt,terms.policy.until),channelSha:h(channel),
+ const coverage=switching?null:_c46ColdCoverage734_(legacy,cfg,hash,cold.value,retention,env.listBackupCollectionReceipts(root));
+ const binding={retention,copy,previousRoute:previous,scope:'PREPARE',from,until,ceiling:Math.min(basis.a.expiresAt,terms.policy.until),channelSha:h(channel),
   project:legacy.projectId,candidateSha:state.candidateSha,runtimeBodySha:proposal.runtimeBodySha,consumerSha:basis.a.consumerSha,
-  roles:state.roles,projectionSha:projection.sha,archiveRef,locator,proposal,termsSha:h(terms),prior,revision:previous.revision,dates};
+  roles:state.roles,projectionSha:projection.sha,archiveRef,locator,proposal,termsSha:h(terms),prior,revision:previous.revision,dates,closedDates};
  const verify=(b,id,recordAt)=>_c46TransferReview734_(channel,b,id,recordAt??env.now(),hash,url=>{
   const response=UrlFetchApp.fetch(url,{method:'get',headers:{Accept:'application/vnd.github+json'},muteHttpExceptions:true,followRedirects:false});
   ok(response.getResponseCode()===200,'GITHUB_UNAVAILABLE');return JSON.parse(response.getContentText());
  });
  if(!['PROPOSE','PREPARE'].includes(action)){
-  return _c46TransferSwitch734_(action,request,{env,legacy,root,cfg,all,basis,state,store,verify,binding,backup,local,previous});
+  return _c46TransferSwitch734_(action,request,{env,legacy,root,cfg,all,basis,state,store,verify,binding,policy,local,previous,priorSeed,priorPreparation});
  }
  ok(mode==='LEGACY','ALREADY_STAGED');
  if(action==='PROPOSE')return verify(binding,null);
@@ -120,7 +171,7 @@ function _c46OwnerTransfer734_(action,request){
  stage.seed.archive.baseHead=_c46TransferAnchor734_(cfg,io,restored,decision,live);
  stage.seed.backupSha=h(stage.seed.archive);
  const prepared=_c46PrepareTransfer734_(cfg,{io,ref,decision,projection,terms,restored,coverage,live,stage});
- ok(live()&&backup.verifyFinancialArchiveVersion(archiveRef),'END_DRIFT');
+ ok(live()&&_c46FinancialArchiveVersion734_(policy,archiveRef,legacy.epoch),'END_DRIFT');
  const key='portfolio_c4_'+cfg.epoch+'_control';
  const init=c({schema:'C4_CONTROL_V1',head:stage.seed.archive.baseHead,backed:null,sweep:null,backedReceipt:null});
  const lock=LockService.getScriptLock();ok(lock.tryLock(100),'BUSY');
@@ -149,12 +200,27 @@ function _c46StageTransfer734_(cfg,io,grant,decision,terms,restored,projection){
  ok(lease.length===1&&lease[0].policySha===policySha&&lease[0].until<=terms.policy.until,'LEASE');
  const {refSha,...grantBody}=lease[0];
  ok(h(grantBody)===refSha,'LEASE_DIGEST');
- const handoff=projection.body.handoff.body,dates=handoff.requiredDates;
- ok(c(dates)===c(b.dates)&&c(dates)===c(terms.days.map(x=>x.plan.date).sort())&&new Set(dates).size===dates.length,'DATES');
- const idx=_makeC45IndexedState734_({...io,readRoot:()=>null,casRoot:()=>false,verifySeed:()=>false},cfg);
+ const handoff=projection.body.handoff.body,{dates,closedDates}=_c46TransferDates734_(handoff.requiredDates,terms,io.hash);
+ ok(c(dates)===c(b.dates)&&c(closedDates)===c(b.closedDates??[]),'DATES');
+ // A carried source in the first generation is VERIFIED only after exact
+ // historical receipt/RAW replay. No provider call or financial write.
+ const deny=()=>false,digest64=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,Utilities.base64Decode(s)).map(x=>(x&255).toString(16).padStart(2,'0')).join('');
+ let carryReader;
+ const verifySeedCarry=s=>{
+  const d=terms.days.find(x=>x.plan.date===s.date),v=d?.contracts.find(x=>c(x.spec)===c(s));
+  if(!v||!_c46NativeDayContract734_(d.plan,v,d.plan.specs.findIndex(x=>c(x)===c(s)),io.hash))return false;
+  if(!carryReader)carryReader=_makeC46RawBackup734_({...io,readExternal:deny,verifyExternalBatch:deny,ensureExternalBatch:deny,canBackup:deny,
+   verifyRaw:r=>r.encoding==='base64'&&digest64(r.text)===r.rawSha},cfg);
+  const replay=carryReader.restore(s.carry,io.readLocal),o=v.origin.spec,r=replay.receipt;
+  const k=h([o.asset,o.source,o.sourceDate,o.classId,o.contractSha,o.calendarSha]);
+  if(r.key!==k||r.date!==o.date||r.asset!==o.asset||r.source!==o.source||r.sourceDate!==o.sourceDate||r.calendarSha!==o.calendarSha||r.contractSha!==o.contractSha)return false;
+  const q=_c46NativeQuote734_({hash:io.hash,hashBase64:digest64,now:io.now},v.origin,Utilities.base64Decode(replay.raw.text),r.observedAt);
+  return q.rawSha===r.rawSha&&q.value===r.value&&r.rawSha===replay.raw.rawSha;
+ };
+ const idx=_makeC45IndexedState734_({...io,readRoot:()=>null,casRoot:()=>false,verifySeed:()=>false,verifySeedCarry},cfg);
  const months=idx.stageMonths(grant,terms.days.map(x=>x.plan));
- const pendingSha=h([projection.sha,handoff.groups,handoff.deferred]),archive={locator:b.locator,archiveRef:b.archiveRef,
-  retention:b.retention,decisionRef:grant,projectionSha:projection.sha};
+ const pendingSha=h([projection.sha,handoff.groups,handoff.deferred,closedDates]),archive={locator:b.locator,archiveRef:b.archiveRef,
+  retention:b.retention,decisionRef:grant,projectionSha:projection.sha,closedDates};
  const inputStamp=h({epoch:restored.head.epoch,ref:restored.head.input});
  const seed={schema:'C45_MIGRATION_V1',integration:'C46',months,requiredDates:dates,pendingSha,pendingCount:dates.length,
   activeRawJobs:0,activeRawPending:0,activeValuationPending:dates.length,retainedRawJobs:[],rawCount:0,
@@ -232,7 +298,7 @@ function _c46PrepareTransfer734_(cfg,ctx){
  const checks={hash:io.hash,manifest:v=>_confirmedInputManifest_(v,io.hash),
   verifyHistorical:p=>eq(p,previous)&&p.archiveSha===b.archiveRef.sha,
   verifySnapshot:(s,p)=>eq(s,p.snapshot)&&s.digest===projection.body.handoff.body.snapshotDigest,
-  verifyReconciliation:(v,x)=>eq(v,plan)&&x.pendingSha===h([projection.sha,projection.body.handoff.body.groups,projection.body.handoff.body.deferred])};
+  verifyReconciliation:(v,x)=>eq(v,plan)&&x.pendingSha===h([projection.sha,projection.body.handoff.body.groups,projection.body.handoff.body.deferred,b.closedDates??[]])};
  const pair=_verifyCommonMigrationPair734_(checks,cap,previous,plan);
  seed.pairSha=pair.proofSha;stage.seedSha=_c46CommonSeedSha734_(seed,io.hash);
  const contracts=terms.days.flatMap(d=>d.contracts.map(({spec,contract,calendar})=>{
@@ -281,12 +347,12 @@ function _c46PrepareTransfer734_(cfg,ctx){
 }
 
 function _c46TransferSwitch734_(action,request,ctx){
- const {env,legacy,root,cfg,all,basis,state,store,verify,binding,backup,local,previous}=ctx;
+ const {env,legacy,root,cfg,all,basis,state,store,verify,binding,policy,local,previous,priorSeed,priorPreparation}=ctx;
  const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),same=(a,b)=>c(a)===c(b);
  const fail=k=>{throw Error('C46_SWITCH_'+k)},ok=(v,k)=>{if(!v)fail(k)};
  const {seedRef,terms,from,until,comment}=request;
- const seedRecord=_readJointCashRecord734_(env,legacy,seedRef,'c46-seed-734');
- const {seed,prepared,ref}=seedRecord,prep=_readJointCashRecord734_(env,legacy,ref,'c46-transfer-734');
+ const seedRecord=priorSeed,prep=priorPreparation;
+ const {seed,prepared,ref}=seedRecord;
  const original=prep.binding,base='portfolio_c4_'+cfg.epoch+'_',prefix=base+'c45_';
  ok(original.scope==='PREPARE'&&same(original,{...binding,from:original.from,until:original.until})&&
   prep.digest===h(original)&&original.from<=prep.approvedAt&&prep.approvedAt<original.until&&
@@ -329,7 +395,7 @@ function _c46TransferSwitch734_(action,request,ctx){
  ok(decision.approvedAt>prep.approvedAt&&decision.digest===h(subject),'REVIEW');
  const props=PropertiesService.getScriptProperties(),expiry=Math.min(basis.until,until,control.lease.until);
  const stable=()=>env.now()<expiry&&same(all,props.getProperties())&&same(store.read(),state);
- ok(stable()&&backup.verifyFinancialArchiveVersion(binding.archiveRef),'STALE');
+ ok(stable()&&_c46FinancialArchiveVersion734_(policy,binding.archiveRef,legacy.epoch),'STALE');
  let releaseSha=state.transferSha;
  const issuer=_ownerControlRecordGasEnv1680_();
   const issue=(kind,fields)=>_issueJointCashRecord734_({...issuer,create(n,t){ok(stable(),'STALE_CREATE');return issuer.create(n,t)}},legacy,kind,fields);

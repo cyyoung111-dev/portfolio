@@ -89,6 +89,17 @@ function _makeC4Storage734_(io,cfg){
   }
   return stable;
  }
+ // The locators came from an independently verified immutable archive index.
+ // Recheck the exact physical versions in bounded metadata batches only.
+ function verifyExternalVersions(refs){
+  ok(Array.isArray(refs)&&refs.length>0&&refs.length<=16&&new Set(refs.map(name)).size===refs.length&&
+    new Set(refs.map(r=>r.externalId)).size===refs.length&&refs.every(r=>id(r.externalId)&&version(r.externalVersion)),'VERSION_REFS');
+  folder();const result=io.findBatch(refs.map(name),cfg.externalFolderId);
+  ok(result?.complete===true&&Array.isArray(result.files)&&result.files.length===refs.length,'VERSION_BATCH');
+  const found=new Map();for(const f of result.files){ok(!found.has(f.name),'AMBIGUOUS');found.set(f.name,f);}
+  for(const r of refs){const f=meta(found.get(name(r)),r,true,r.externalId);ok(f.version===r.externalVersion,'VERSION_OR_BYTES_DRIFT');}
+  return true;
+ }
  function ensureExternal(r,text){
   checkText(r,text);const key=name(r);let f=staged.has(key)?staged.get(key):find(r,true);staged.delete(key);
   if(!f)f=meta(io.create(name(r),text,cfg.externalFolderId),r,true);
@@ -169,7 +180,7 @@ function _makeC4Storage734_(io,cfg){
   }
   return text;
  }
- return {beginInvocation,readLocal,ensureLocal,verifyExternalBatch,ensureExternal,ensureExternalBatch,readExternal};
+ return {beginInvocation,readLocal,ensureLocal,verifyExternalBatch,verifyExternalVersions,ensureExternal,ensureExternalBatch,readExternal};
 }
 // Candidate GAS transport (same existing appdata/file scopes, no new OAuth
 // grants or triggers). Construction checks exact private project identity.

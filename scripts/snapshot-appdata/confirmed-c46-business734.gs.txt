@@ -1,3 +1,22 @@
+// One publication contract for initial reviewed terms and rolling terms.
+// A future/unpublished observation is still an OPEN demand, never a price.
+// CLOSED is admissible as a carry only with an exact earlier proof.
+function _c46NativeDayContract734_(plan,v,i,hash){
+ const c=_confirmedInputCanonical_,h=x=>hash(c(x)),s=v?.spec,k=v?.contract,cal=v?.calendar,hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ if(!s||!k||!cal||s.date!==plan.date||c(s)!==c(plan.specs[i])||h(k)!==s.contractSha||h(cal)!==s.calendarSha||
+  cal.date!==plan.date||cal.sourceDate!==s.sourceDate||k.source!==s.source||k.classId!==s.classId||k.asset!==s.asset)return false;
+ if(s.session==='OPEN')return ['OPEN','NOT_PUBLISHED','PUBLISHED','CORRECTED'].includes(cal.session)&&
+  s.sourceDate===s.date&&Number.isSafeInteger(cal.publishAfter)&&cal.publishAfter>=Date.parse(s.date+'T00:00:00+09:00')&&
+  Number.isSafeInteger(s.firstDue)&&s.firstDue>=cal.publishAfter&&
+  (s.earliestObservation===undefined||s.earliestObservation>=cal.publishAfter&&s.earliestObservation<=s.firstDue)&&
+  (cal.session!=='CORRECTED'||hex(cal.revisionSha));
+ if(s.session!=='CARRY'||cal.session!=='CLOSED'||cal.carryAllowed!==true||k.allowCarry!==true||s.sourceDate>=s.date||
+  s.carry?.kind!=='rawReceiptSet'||!hex(s.carry.sha)||typeof s.carry.id!=='string'||!hex(cal.originalCalendarSha))return false;
+ const o=v.origin;
+ return !!o&&o.spec?.session==='OPEN'&&o.spec.date===s.sourceDate&&o.spec.sourceDate===s.sourceDate&&
+  o.spec.asset===s.asset&&o.spec.classId===s.classId&&o.spec.source===s.source&&o.spec.contractSha===s.contractSha&&
+  o.spec.calendarSha===cal.originalCalendarSha&&_c46NativeDayContract734_({date:o.spec.date,specs:[o.spec]},o,0,hash);
+}
 // Private scheduled path. Only pre-approved, immutable owner records are
 // accepted. No seed, PREPARE, approval creation, deletion or trigger API.
 function _c46NativeTerms734_(env,legacy,rec,state,control){
@@ -21,13 +40,10 @@ function _c46NativeTerms734_(env,legacy,rec,state,control){
  }
  for(const d of t.days){
   const plan=d.plan;
-  if(!plan||days.has(plan.date)||!hex(plan.planSha)||!hex(plan.inputStamp)||!Array.isArray(plan.specs)||
-    h([plan.date,plan.generation,plan.previousPlanSha??null,plan.inputStamp,plan.specs,plan.financeVersion,plan.noDemandProof??null,plan.reuseKeys??[]])!==plan.planSha||
+  if(!plan||days.has(plan.date)||!hex(plan.planSha)||!hex(plan.inputStamp)||!Array.isArray(plan.specs)||!plan.specs.length&&!plan.publicationHolds?.length&&!hex(plan.noDemandProof)||
+    _c45PlanIdentity734_(plan,h)!==plan.planSha||!_c45PublicationHolds734_(plan)||!same(plan.publicationHolds??[],d.holds??[])||
     !Array.isArray(d.contracts)||plan.specs.length!==d.contracts.length||
-    d.contracts.some((v,i)=>v.spec.date!==plan.date||!same(v.spec,plan.specs[i])||h(v.contract)!==v.spec.contractSha||
-     h(v.calendar)!==v.spec.calendarSha||v.calendar.date!==plan.date||v.calendar.sourceDate!==v.spec.sourceDate||
-     v.calendar.session!==v.spec.session||v.contract.source!==v.spec.source||v.contract.classId!==v.spec.classId||
-     v.contract.asset!==v.spec.asset))fail('PLAN');
+    d.contracts.some((v,i)=>!_c46NativeDayContract734_(plan,v,i,env.hash)))fail('PLAN');
   days.set(plan.date,d);
  }
  const resolve=l=>{
@@ -84,6 +100,7 @@ function _c46NativeDemand734_(d,bundle,hash){
   if(all.length!==1||!['KRW','USD',''].includes(all[0][4]))throw Error('C46_DEMAND_MASTER');
   if(all[0][4]==='USD')required.add('USD');
  }
+ if(!_c45PublicationHolds734_(p)||c(p.publicationHolds??[])!==c(d.holds??[]))throw Error('C46_DEMAND_PUBLICATION');
  const actual=p.specs.map(s=>s.asset).concat((d.holds??[]).map(x=>x.asset)).sort();
  if(c([...required].sort())!==c(actual)||!actual.length&&p.noDemandProof!==hash(c([p.date,p.inputStamp,ledger.contentSha,[]])))
   throw Error('C46_DEMAND_COVERAGE');
@@ -256,7 +273,7 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
   const known=members.get(c([x.encoding,x.rawSha,x.textSha]));
   return !!known&&known.text===x.text&&same(known.member,m)&&live();
  }
- function build(b){
+ function build(b,valuationOnly=false){
   const d=terms.days.get(b.date),p=d?.plan,base=physical.readHead();
   if([...corrections].some(date=>date<=b.date)||!base||d?.holds?.length||!eligible(d)||b.planSha!==p.planSha||b.inputStamp!==p.inputStamp||
     !same(b.items.map(i=>i.spec),p.specs)||b.items.some(i=>i.state!=='VERIFIED'))return null;
@@ -266,7 +283,7 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
   if(prior.date>b.date||(!prior.published&&!cutoff)||!prior.identity||!prior.inputProofRef||
    roll&&(!prior.sealed||!prior.nextOpening||new Date(Date.parse(prior.date)+86400000).toISOString().slice(0,7)!==month))return null;
   // An unresolved earlier valuation can delay publication, never capture.
-  if(d.rolling&&terms.rolling.sessions.some(x=>x.kind==='VALUATION'&&x.date>prior.date&&x.date<b.date))return null;
+  if(!valuationOnly&&d.rolling&&terms.rolling?.sessions.some(x=>x.kind==='VALUATION'&&x.date>prior.date&&x.date<b.date))return null;
   const inputs=bundle.inputs,master=read(prior.master),ledger=inputs.ledger.data;
   const ledgerRoot=h(ledger.filter(r=>r[0]<=b.date).map(r=>[r[13],{month:r[0].slice(0,7),digest:h(r)}]));
   // Permit only exact prefix-preserving appends under the reviewed ledger scope.
@@ -363,7 +380,7 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
   return {verified:true,refs};
  }
  const dailyPort=_makeC46DailyProjection734_({hash:env.hash,dailyWork(b,g,x){
-  const w=build(b);if(!w)return null;
+  const w=build(b,true);if(!w)return null;
   const keys=w.opening?[...new Map(w.changes.nav.data.filter(r=>r[4]<b.date.slice(0,7)+'-01').map(r=>[c([r[1],r[4]]),{code:r[1],sourceDate:r[4]}])).values()]:[];
   const groups=keys.length?historical(keys,w.opening):{refs:[]};
   if(!groups)return null;
@@ -541,7 +558,16 @@ function _c46NativeScheduled734_(env,legacy,rec,terms,state,pin,event,deadline,o
     bundle=input.readVerifiedInput(ptr).bundle;
     const previous=date=>{const ref=index.readPointer(date);return ref?read(ref):null};
     for(const d of _c46RollingDays734_(terms.rolling,bundle,stamp,now(),engine,previous,env.hash,corrections)){
-     if(terms.days.has(d.plan.date))throw Error('C46_OVERLAPPING_SCOPE');
+     const seeded=terms.days.get(d.plan.date);
+     if(seeded){
+      // Existing first-generation terms and the owner-approved rolling
+      // calendar describe one date, not two queues. Require the same initial
+      // input or an exact successor of its installed DAY pointer.
+      const old=previous(d.plan.date);
+      if(!old||old.generation<seeded.plan.generation||old.generation===seeded.plan.generation&&old.planSha!==seeded.plan.planSha||
+        !d.existing&&(d.plan.previousPlanSha!==old.planSha||d.plan.generation!==old.generation+1))
+       throw Error('C46_OVERLAPPING_SCOPE');
+     }
      terms.days.set(d.plan.date,d);
      if(d.existing)continue;
      const old=previous(d.plan.date);
@@ -625,7 +651,7 @@ function _c46RollingDays734_(rules,bundle,stamp,now,engine,previous,hash,correct
     }
    }
    if(!calendar||calendar.date!==date||!['OPEN','NOT_PUBLISHED','PUBLISHED','CORRECTED'].includes(calendar.session)){
-    holds.push({asset,state:calendar?.date===date&&calendar.session==='CLOSED'?'CLOSED':'CALENDAR_HELD'});continue;
+    holds.push({asset,state:calendar?.date===date&&calendar.session==='CLOSED'?'CLOSED':calendar?.date===date&&calendar.session==='UNVERIFIED'?'UNVERIFIED':'CALENDAR_HELD'});continue;
    }
    if(calendar.session==='CORRECTED'&&!hex(calendar.revisionSha)){holds.push({asset,state:'CORRECTION_HELD'});continue;}
    ok(calendar.date===date&&calendar.sourceDate===date&&Number.isSafeInteger(calendar.publishAfter)&&
@@ -640,7 +666,7 @@ function _c46RollingDays734_(rules,bundle,stamp,now,engine,previous,hash,correct
     holds.some(x=>x.state==='CORRECTION_HELD')||
     contracts.some(x=>x.calendar.session==='CORRECTED'&&!old.items.some(i=>i.state==='VERIFIED'&&i.key===engine.key(x.spec)))
   ))corrections.add(date);
-  if(!contracts.length&&assets.size)continue;
+  holds.sort((a,b)=>a.asset.localeCompare(b.asset));
   const version=holds.length?h([rules.financeVersion,rules.calendarEvidenceSha,holds]):rules.financeVersion;
   contracts.sort((a,b)=>engine.key(a.spec).localeCompare(engine.key(b.spec)));
   const specs=contracts.map(x=>x.spec);
@@ -648,7 +674,7 @@ function _c46RollingDays734_(rules,bundle,stamp,now,engine,previous,hash,correct
   const unchanged=old&&old.inputStamp===stamp&&old.financeVersion===version&&h(old.items.map(i=>i.spec))===h(specs);
   if(old&&!unchanged&&(old.items.some(i=>i.attempt)||!['READY','WAIT_UNTIL'].includes(old.finance?.status)||!['READY','WAIT_UNTIL','VERIFIED'].includes(old.valuation?.status)))continue;
   const plan={date,generation:unchanged?old.generation:(old?.generation??0)+1,previousPlanSha:old?.planSha??null,
-   inputStamp:stamp,financeVersion:version,specs,reuseKeys:[],
+   inputStamp:stamp,financeVersion:version,specs,reuseKeys:[],...(holds.length?{publicationHolds:holds}:{}),
    ...(!assets.size?{noDemandProof:h([date,stamp,ledger.contentSha,[]])}:{})};
   plan.planSha=unchanged?old.planSha:engine.identity(plan);
   days.push({plan,contracts,holds,rolling:true,admitAt:Date.parse(date+'T00:00:00+09:00'),existing:!!unchanged,seal:session.seal===true,masterSha:rules.masterSha,ledgerSha:ledger.contentSha});

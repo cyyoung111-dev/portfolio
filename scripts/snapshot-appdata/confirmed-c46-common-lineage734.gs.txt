@@ -1599,6 +1599,26 @@ function _makeConfirmedInstalledOwnerPorts_(env){
 }
 // Wait only for the lock, never retry the body or an uncertain financial write.
 
+// One exact financial archive metadata contract. Never fall back to a
+// second download or a name search when an old backup port lacks a method.
+function _c46FinancialArchiveVersion734_(policy,ref,epoch=null,metadata=null,folderVerified=false){
+ const folder=policy?.folderId,id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{15,180}$/.test(x);
+ const validRef=id(folder)&&id(ref?.id)&&/^[a-f0-9]{64}$/.test(ref?.sha||'')&&/^[0-9]{1,32}$/.test(ref?.version||'')&&
+  typeof ref.name==='string'&&/^portfolio-backup-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(ref.name)&&
+  ref.name.endsWith('-'+ref.sha+'.json')&&(epoch===null||ref.name==='portfolio-backup-'+epoch+'-'+ref.sha+'.json');
+ if(!validRef)return false;
+ const read=metadata||((id,fields)=>Drive.Files.get(id,{fields}));
+ if(!folderVerified){
+  const f=read(folder,'id,mimeType,ownedByMe,shared,trashed,spaces');
+  if(f?.id!==folder||f.mimeType!=='application/vnd.google-apps.folder'||f.ownedByMe!==true||f.shared!==false||
+    f.trashed!==false||!f.spaces?.includes('drive'))throw Error('CONFIRMED_BACKUP_FOLDER_UNVERIFIED');
+ }
+ const f=read(ref.id,'id,name,parents,ownedByMe,shared,trashed,spaces,version');
+ if(f?.id!==ref.id||f.name!==ref.name||f.ownedByMe!==true||f.shared!==false||f.trashed!==false||
+  !Array.isArray(f.parents)||f.parents.length!==1||f.parents[0]!==folder||!f.spaces?.includes('drive'))
+  throw Error('CONFIRMED_BACKUP_FILE_UNVERIFIED');
+ return typeof f.version==='string'&&f.version===ref.version;
+}
 function _confirmedInstalledOwnerGasEnv734_(){
  const props=PropertiesService.getScriptProperties();
  const hash=s=>Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,s,Utilities.Charset.UTF_8)
@@ -1794,11 +1814,8 @@ function _confirmedInstalledOwnerGasEnv734_(){
    return {ref,stored};
   }
   function verifyFinancialArchiveVersion(ref){
-   if(!ref||typeof ref.name!=='string'||!/^portfolio-backup-[A-Za-z0-9_-]{12,80}-[a-f0-9]{64}\.json$/.test(ref.name)||
-    !/^[a-f0-9]{64}$/.test(ref.sha??'')||!ref.name.endsWith('-'+ref.sha+'.json')||!/^[0-9]{1,32}$/.test(ref.version??''))return false;
-   // Folder was verified at opening this scoped port; read only the exact
-   // private file metadata. The immutable media is not downloaded on a hit.
-   return verifyFile(ref).version===ref.version;
+   // Opening already verified the exact private folder in this port.
+   return _c46FinancialArchiveVersion734_(policy,ref,null,(file,fields)=>JSON.parse(get('/drive/v3/files/'+file+'?fields='+fields)),true);
   }
   return {read,findFinancialArchive,create:(name,text)=>put(name,text,false).ref,createVerified:(name,text)=>put(name,text,true),createVersionedEvidence:(name,text,versionReadControl)=>put(name,text,true,true,versionReadControl),prepareExistingEvidence,verifyEvidenceVersions,verifyFinancialArchiveVersion};
  }

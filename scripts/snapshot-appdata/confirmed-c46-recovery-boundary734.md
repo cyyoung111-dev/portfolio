@@ -926,3 +926,36 @@ budget, access to the channel, full production history reproducibility,
 owner permissions or an actual external restore. Repeated archive reads and
 a changing legacy route revision can invalidate a proposal. Require a
 measured quiescent window and exact readback before operational GO.
+
+### 2027-01-02: common backup interface and normal publication states (candidate only)
+
+- The installed older owner backup object may expose only a version-bracketed
+  `read(ref,true)`, not `verifyFinancialArchiveVersion`. The native and transfer
+  consumers share the exact private Drive folder/file identity and version
+  verifier; no compatibility bypass or new owner permission is introduced.
+- PROPOSE/PREPARE independently restore the private copy and exact financial
+  archive. Subsequent release/drain/activate/rollback use the exact immutable
+  PREPARE binding, recheck the financial archive metadata and cold archive
+  index/part versions in groups of at most 16. They do not reread large
+  financial/cold-part media unless a new full preparation is requested.
+  Changed or incomplete evidence fails closed. Historical approval validation
+  and separate current activation authorization remain mandatory.
+- Verified calendar closure is normal: a valuation date closed across all
+  required markets is omitted from new daily valuation plans only with an
+  exact calendar evidence digest, while the original legacy obligations are
+  preserved in the projection. Mixed market closure, unpublished or unverified
+  source and missing contracts are explicit immutable publication holds.
+  No-demand proof requires actual zero holdings; holiday carry requires the
+  exact earlier eligible raw evidence. Held days do not fabricate financial
+  values or block unrelated raw capture and backup. Independent valuation may
+  progress while chronological settlement remains fenced.
+- Synthetic generated-entry regression uses an older backup interface with
+  no extra verification method, an anchor on Dec 28, mixed Dec 29/30 open or
+  unpublished, Dec 31 mixed closure, Jan 2/3 closed, Jan 4 unverified,
+  38 pending receipts and the existing three role IDs; PREPARE, release,
+  drain, activation, callbacks and restart preserve the baseline head and
+  suppress repeated archive media reads. Cold storage fixture separately
+  tests metadata-only recovery drift. Five affected suites: 381 passed,
+  0 failed (13.6s local Node run). These are synthetic tests, not a live
+  operation or performance measurement. Original production read evidence,
+  actual owner channel, real installation and public results are unchanged.
