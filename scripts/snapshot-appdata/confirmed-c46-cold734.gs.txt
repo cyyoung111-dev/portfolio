@@ -26,10 +26,10 @@ function _c46ColdProjection734_(env,legacy,basis,state,all){
     (clock.deferred&&!byPosition.has(clock.deferred.position)))fail('COVERAGE');
  const history={oldDue,dueStatus:basis.dueStatus,clock,work,prior:state,approval:basis.a.ref,
   journalPins:Object.keys(all).filter(k=>k.startsWith(root)&&/^(joint_market734_|archive_day_|c15_maintenance_|c15_rebind)/.test(k.slice(root.length))).sort().map(k=>[k,all[k]])};
- const body={schema:'C46_COLD_BASELINE_V1',history,handoff,head:basis.view.head,sourceSha:basis.view.sourceSha,
+ const body={schema:'C46_COLD_BASELINE_V1',history,handoff:{body:handoff.body,sha:handoff.sha},head:basis.view.head,sourceSha:basis.view.sourceSha,
   consumerSha:basis.a.consumerSha,runtimeBodySha:b.lineage.runtimeBodySha,roles:state.roles,
   pending:b.groups.filter(g=>!g.proof).map(g=>g.key),executionAuthorized:false};
- return {body,sha:h(body)};
+ return {body,sha:h(body),historicalEvidence:handoff.historicalEvidence};
 }
 
 // Independent locator contains physical versions. The content address binds
@@ -113,11 +113,12 @@ function _c46Cold734_(action='PROPOSE',request={}){
  const epoch=_c46ReadEpoch734_(env,legacy,installed),{basis,all}=epoch();
  const prior=_readJointCashRecord734_(env,legacy,JSON.parse(all[root+'c46_release_ref']),'c46-release-734');
  const cfg=prior.config,route=_c46NativeRouteStore734_(cfg,basis.roles),state=route.read();
- const projection=_c46ColdProjection734_(env,legacy,basis,state,all);
+ const hooks=_c46VerifiedTransitionHooks734_(env,basis.roles),projection=_c46ColdProjection734_(env,legacy,basis,state,all);
  const {cap,policy}=owner.withVerifiedReadFence(()=>({cap:owner.readBackupEvidenceCapture(),policy:owner.readBackupPolicy()}));
  if(!cap.roots.length||policy.folderId!==cfg.externalFolderId||cap.controlChanged())fail('POLICY');
+ const sourceCache=new Map((projection.historicalEvidence??[]).map(x=>[c(x.ref),{name:x.ref.name,text:x.text}]));
  const sources=new Map(),plan=_c46RequiredDependencyPlan734_(legacy,{...cap,read(r){
-  const f=cap.read(r);if(f?.name!==r.name||env.hash(f.text)!==r.sha)fail('OBJECT');
+  const f=sourceCache.get(c(r))??cap.read(r);if(f?.name!==r.name||env.hash(f.text)!==r.sha)fail('OBJECT');
   sources.set(c(r),f.text);return f;
  }});
  if(plan.missingRequired.length||!plan.requiredCount)fail('REQUIRED');
@@ -125,13 +126,25 @@ function _c46Cold734_(action='PROPOSE',request={}){
  if(retained.count!==plan.rows.length||retained.legacyRetention.pin.inventorySha!==h(plan.rows.map(p=>c([p.jobSha,p.ref])).sort()))fail('INVENTORY');
  const port=_confirmedInputGasPort_(legacy),authority=_makeConfirmedInputAuthority_(port,legacy);
  const financial=authority.exportBackup(policy.seed,basis.view.head);
- const value={financial,projection,plan,retained,roots:cap.roots,
-  evidence:plan.required.map(ref=>({ref,text:sources.get(c(ref))}))};
+ const evidence=plan.required.map(ref=>({ref,text:sources.get(c(ref))})),byRef=new Map(evidence.map(x=>[c(x.ref),x.text]));
+ const historicalEvidence=(projection.historicalEvidence??[]).filter(x=>{
+  if(byRef.has(c(x.ref))){if(byRef.get(c(x.ref))!==x.text)fail('HISTORICAL_COLLISION');return false;}
+  return true;
+ });
+ // Reject unsafe/ambiguous extra proof bytes before any archive write.
+ const ids=new Set(),names=new Set(),shas=new Set();
+ for(const e of [...evidence,...historicalEvidence]){
+  const r=e.ref;
+  if(!r?.id||!r.name||!r.sha||ids.has(r.id)||names.has(r.name)||shas.has(r.sha)||
+   env.hash(e.text)!==r.sha||/"(?:credential|password|authorization|access_token|refresh_token|client_secret|api_key|service_role|private_key)"\s*:/i.test(e.text))fail('HISTORICAL_SCOPE');
+  ids.add(r.id);names.add(r.name);shas.add(r.sha);
+ }
+ const value={financial,projection:{body:projection.body,sha:projection.sha},plan,retained,roots:cap.roots,evidence,historicalEvidence};
  const opened=_openConfirmedPortableBackup_(financial,env.hash);
  if(opened.snapshot.digest!==projection.body.handoff.body.snapshotDigest||c(opened.head)!==c(basis.view.head))fail('FINANCIAL');
  const proposal={schema:'C46_COLD_COPY_V1',project:legacy.projectId,scope:'C46_PRIVATE_ARCHIVE_ONLY',
   baselineSha:projection.sha,consumerSha:basis.a.consumerSha,runtimeBodySha:projection.body.runtimeBodySha,
-  envelopeSha:h(value),folderSha:h(policy.folderId),ceiling:basis.a.expiresAt,executionAuthorized:false};
+  envelopeSha:h(value),folderSha:h(policy.folderId),hookManifestSha:hooks.manifestSha,ceiling:basis.a.expiresAt,executionAuthorized:false};
  const idsKey='portfolio_c46_ids_'+h([cfg.idBinding.schema,cfg.projectId,cfg.epoch,cfg.externalFolderId,cfg.idBinding.seedSha])+'_';
  function stable(){
   const batch=PropertiesService.getScriptProperties().getProperties();
@@ -160,7 +173,7 @@ function _c46Cold734_(action='PROPOSE',request={}){
  });
  if(action==='PROPOSE')return {...summary,approval,status:'OWNER_REVIEW_REQUIRED'};
  const receipt=_c46ColdReview734_(env.hash,policy.folderId,proposal,request.decision,env.now());
- receipt.approval=approval;
+ receipt.approval=approval;receipt.hooks=hooks;receipt.hooksObservedAt=env.now();
  function guard(){stable();if(env.now()>=receipt.until)fail('EXPIRY')}
  const proof={..._c46NativeProofPort734_(cfg),generation:()=>h(receipt),beforeCreate:p=>{
   if(action!=='ARCHIVE'||p!==policy.folderId)return false;
@@ -198,7 +211,17 @@ function _c46ColdRecover734_(cfg,proposal,locator,internal=false){
     value.plan.missingRequired.length||value.evidence.length!==value.plan.requiredCount||
     h(value.evidence.map(x=>x.ref))!==value.plan.requiredSha||
     value.evidence.some(x=>io.hash(x.text)!==x.ref.sha))deny();
- if(internal)return {value,restored};
+ const refs=value.projection.body.handoff.body.historicalEvidenceRefs;
+ if(refs!==undefined){
+  if(!Array.isArray(refs)||!Array.isArray(value.historicalEvidence))deny();
+  const list=[...value.evidence,...value.historicalEvidence],byRef=new Map(list.map(x=>[c(x.ref),x.text]));
+  if(byRef.size!==list.length||new Set(list.map(x=>x.ref.id)).size!==list.length||new Set(list.map(x=>x.ref.name)).size!==list.length||
+   new Set(list.map(x=>x.ref.sha)).size!==list.length||refs.some(r=>!byRef.has(c(r))||io.hash(byRef.get(c(r)))!==r.sha))deny();
+  if(value.historicalEvidence.some(x=>!refs.some(r=>c(x.ref)===c(r))||
+     /"(?:credential|password|authorization|access_token|refresh_token|client_secret|api_key|service_role|private_key)"\s*:/i.test(x.text)))deny();
+ }
+
+ if(internal)return {value,restored,receipt};
  return {status:'VERIFIED_COPY_ONLY',archiveSha:restored.archiveSha,headSha:h(restored.head),
   snapshotDigest:restored.snapshot.digest,required:value.evidence.length,executionAuthorized:false};
 }

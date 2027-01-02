@@ -52,6 +52,22 @@ function _c46TransferDates734_(required,terms,hash){
  ok(c(terms.days.map(d=>d.plan.date).sort())===c(dates),'TARGETS');
  return {dates,closedDates};
 }
+// After PREPARE has independently verified exact archived historical
+// evidence, subsequent phases need the same financial/owner/work lineage,
+// not another full historical archive scan. A renewed independently
+// verified control/lease and rebuilt CLEAN due hint are not new economic
+// effects; everything else in the legacy epoch remains exact.
+function _c46TransferIdentity734_(env,legacy,basis,all,previous){
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),root='confirmed_install_'+legacy.epoch+'_';
+ const omitted=new Set(['control_ref','renew_receipt_734','c15_due_v1'].map(x=>root+x));
+ const pins=Object.keys(all).filter(k=>k.startsWith(root)&&!omitted.has(k)&&
+  !/^c46_release_[a-f0-9]{64}$/.test(k.slice(root.length))).sort().map(k=>[k,h(all[k])]);
+ const refs=['confirmed_install_config_v1','confirmed_input_v1_'+legacy.epoch+'_head','confirmed_input_v1_'+legacy.epoch+'_pending'];
+ if(basis.view.pending!==false||!basis.clean(basis.view.raw)||!['CURRENT','POINTER_MISMATCH'].includes(basis.dueStatus)||
+  !Number.isSafeInteger(basis.until)||basis.until<=env.now())throw Error('C46_TRANSFER_IDENTITY');
+ return h([h(previous),basis.view.head,basis.view.sourceSha??null,basis.a.ref??null,basis.a.workRef??null,basis.a.registryRef??null,
+  basis.a.consumerSha,basis.a.expiresAt,basis.roles,basis.inventory.slice().sort((a,b)=>c(a).localeCompare(c(b))),refs.map(k=>[k,all[k]??null]),pins]);
+}
 function _c46OwnerTransfer734_(action,request){
  const env=_confirmedInstalledOwnerGasEnv734_(),c=_confirmedInputCanonical_,hash=env.hash,h=x=>hash(c(x));
  const ok=(v,k)=>{if(!v)throw Error('C46_TRANSFER_'+k)};
@@ -62,33 +78,50 @@ function _c46OwnerTransfer734_(action,request){
  const legacy=JSON.parse(env.get('confirmed_install_config_v1')),root='confirmed_install_'+legacy.epoch+'_';
  const installed=_makeConfirmedInstalledOwnerPorts_(env),epoch=_c46ReadEpoch734_(env,legacy,installed);
  const {basis,all}=epoch(),state=JSON.parse(all.portfolio_c46_operating_route_v1);
+ const hooks=_c46VerifiedTransitionHooks734_(env,basis.roles);
  const prior=JSON.parse(all[root+'c46_release_ref']),original=_readJointCashRecord734_(env,legacy,prior,'c46-release-734');
  const cfg={...original.config,scope:'C45_ISOLATED734'},store=_c46NativeRouteStore734_(cfg,basis.roles);
  const {proposal,locator,from,until}=request;
  ok(!Object.prototype.hasOwnProperty.call(request,'terms'),'TERMS_CALLER_INPUT');
  const switching=!['PROPOSE','PREPARE'].includes(action);
- let archiveRef,restored,priorSeed=null,priorPreparation=null,cold,previous,copy,terms,raws;
+ let archiveRef,restored,priorSeed=null,priorPreparation=null,cold,previous,copy,terms,raws,hookProof;
  if(switching){
   priorSeed=_readJointCashRecord734_(env,legacy,request.seedRef,'c46-seed-734');
   priorPreparation=_readJointCashRecord734_(env,legacy,priorSeed.ref,'c46-transfer-734');
   const b=priorPreparation.binding;
   ok(b?.scope==='PREPARE'&&priorPreparation.digest===h(b)&&c(b.locator)===c(locator)&&c(b.proposal)===c(proposal)&&
     b.derivedTerms?.schema==='C46_DERIVED_TERMS_V1'&&b.termsSha===h(b.derivedTerms)&&b.copy&&b.previousRoute,'ARCHIVE_PROOF');
+  hookProof=b.hookProof;ok(hookProof&&c(hookProof.hooks)===c(hooks)&&Number.isSafeInteger(hookProof.observedAt),'HOOK_PROOF');
   terms=b.derivedTerms;ok(request.operatingUntil===undefined||request.operatingUntil===terms.policy.until,'TERMS_WINDOW');
   ok(_c46ColdRecover734_(cfg,proposal,locator,'VERSIONS_ONLY').versionsVerified===true,'COPY_VERSION');
   previous=b.previousRoute;copy=b.copy;
  }else{
   cold=_c46ColdRecover734_(cfg,proposal,locator,true);previous=cold.value.projection.body.history.prior;
   copy={headSha:h(cold.restored.head),snapshotDigest:cold.restored.snapshot.digest,archiveSha:cold.restored.archiveSha};
+  const receipt=cold.receipt,decision=receipt?.approval;
+  ok(receipt&&decision&&c(receipt.hooks)===c(hooks)&&proposal.hookManifestSha===hooks.manifestSha&&
+    Number.isSafeInteger(receipt.hooksObservedAt)&&receipt.hooksObservedAt>=decision.approvedAt&&receipt.hooksObservedAt<decision.binding.until&&
+    receipt.hooksObservedAt<=env.now()&&decision.binding.scope==='C46_PRIVATE_ARCHIVE_ONLY'&&c(decision.binding.proposal)===c(proposal)&&
+    decision.binding.channelSha===h(channel),'HOOK_ARCHIVE');
+  // Verify the existing immutable archive decision at its issuance time.
+  // No new owner approval is invented; this is the already approved cold copy.
+  const historical=_c46TransferReview734_(channel,decision.binding,decision.comment,decision.approvedAt,hash,url=>{
+   const response=UrlFetchApp.fetch(url,{method:'get',headers:{Accept:'application/vnd.github+json'},muteHttpExceptions:true,followRedirects:false});
+   ok(response.getResponseCode()===200,'GITHUB_UNAVAILABLE');return JSON.parse(response.getContentText());
+  });
+  ok(c(historical)===c(decision),'HOOK_ARCHIVE_APPROVAL');
+  hookProof={hooks,observedAt:receipt.hooksObservedAt,archiveDecisionSha:decision.digest};
   ({terms,raws}=_c46ProduceTerms734_(env,legacy,basis,cold,request,all));
  }
- ok(c(store.read())===c(state)&&!Object.keys(state.claims).length&&
+ ok(c(store.read())===c(state)&&_c46UnboundLegacyClear734_(all)&&!Object.keys(state.claims).length&&
    previous.mode==='LEGACY'&&previous.binding===null&&!previous.transferSha,'QUIET');
  const {mode,revision,binding:routeBinding,transferSha,transferBase,...identity}=state;
  ok(c({...identity,mode:'LEGACY',revision:previous.revision,binding:null})===c(previous)&&
   (mode==='LEGACY'?revision===previous.revision&&!transferSha&&routeBinding===null:
    ['DRAINING','C46'].includes(mode)&&transferSha&&revision===previous.revision+(mode==='DRAINING'?1:2)),'ROUTE');
- const projection=_c46ColdProjection734_(env,legacy,basis,previous,all);
+ const transferIdentity=_c46TransferIdentity734_(env,legacy,basis,all,previous);
+ const projection=switching?priorPreparation.binding.projection:_c46ColdProjection734_(env,legacy,basis,previous,all);
+ ok(projection?.sha===h(projection.body)&&(!switching||priorPreparation.binding.transferIdentity===transferIdentity),'HISTORICAL_IDENTITY');
  ok(proposal.baselineSha===projection.sha&&proposal.runtimeBodySha===projection.body.runtimeBodySha&&
   proposal.consumerSha===basis.a.consumerSha&&proposal.ceiling===basis.a.expiresAt,'BASELINE');
  ok(copy.headSha===h(basis.view.head)&&copy.snapshotDigest===projection.body.handoff.body.snapshotDigest,'COPY');
@@ -131,7 +164,7 @@ function _c46OwnerTransfer734_(action,request){
   checkpoint:()=>JSON.parse(env.get(root+'backup_evidence_checkpoint_v1'))},retention.pin);
  ok(inv.anchorSha===retention.anchorSha,'INVENTORY');
  const coverage=switching?null:_c46ColdCoverage734_(legacy,cfg,hash,cold.value,retention,env.listBackupCollectionReceipts(root));
- const binding={retention,copy,previousRoute:previous,scope:'PREPARE',from,until,ceiling:Math.min(basis.a.expiresAt,terms.policy.until),channelSha:h(channel),
+ const binding={retention,copy,previousRoute:previous,hookProof,transferIdentity,projection:{body:projection.body,sha:projection.sha},scope:'PREPARE',from,until,ceiling:Math.min(basis.a.expiresAt,terms.policy.until),channelSha:h(channel),
   project:legacy.projectId,candidateSha:state.candidateSha,runtimeBodySha:proposal.runtimeBodySha,consumerSha:basis.a.consumerSha,
   roles:state.roles,projectionSha:projection.sha,archiveRef,locator,proposal,termsSha:h(terms),derivedTerms:terms,prior,revision:previous.revision,dates,closedDates};
  const verify=(b,id,recordAt)=>_c46TransferReview734_(channel,b,id,recordAt??env.now(),hash,url=>{
@@ -400,6 +433,7 @@ function _c46TransferSwitch734_(action,request,ctx){
  }
  ok(!plans.size,'COVERAGE');
  const rollback=['ROLLBACK','PROPOSE_ROLLBACK'].includes(action);
+ if(!rollback&&['DRAIN','ACTIVATE'].includes(action))ok(_c46HookQuiescence734_(binding.hookProof.hooks,binding.hookProof.observedAt,env.now()),'OLD_INVOCATION_HORIZON');
  const anchor=seed.archive.baseHead,head=readAnchor();
  function readAnchor(){
   const t=local.readLocal(anchor,true),doc=JSON.parse(t);
@@ -428,7 +462,7 @@ function _c46TransferSwitch734_(action,request,ctx){
   const approved={binding:prepared.binding,ownerApproved:true,approvalReceipt:decision.link,decisionRef};
   const termsRef=issue('c46-terms-734',{...terms,...approved,candidateSha:cfg.candidateSha,scope:'C46_REVIEWED_OPERATIONS_ONLY'});
   const rec={...approved,scope:'C46_REVIEWED_RELEASE_ONLY',config:{...cfg,transferBase:anchor,legacyRetention:binding.retention},
-   transferBase:anchor,runtimeBodySha:binding.runtimeBodySha,consumerSha:binding.consumerSha,policySha:h(terms.policy),termsRef,
+   transferBase:anchor,hookProof:binding.hookProof,runtimeBodySha:binding.runtimeBodySha,consumerSha:binding.consumerSha,policySha:h(terms.policy),termsRef,
    approvedAt:decision.approvedAt,until:terms.policy.until,dispatchUid:basis.roles.DISPATCH,backupUid:basis.roles.BACKUP,
    budgetMs:150000,saveReserveMs:15000,seedRef};
   const current=_c46NativeTerms734_(env,legacy,rec,{...state,binding:prepared.binding},control).current;

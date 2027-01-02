@@ -525,40 +525,27 @@ function _c46Outstanding734_(env,legacy,basis,state,batch,priorRef=null,historic
     !_confirmedC15RestoreModeAllowed734_(restore,a,basis.live.plan.targetSha)||
     !(_confirmedC15RestoreAnchor734_(authority,restore,live)||a.sourceContinuityApproved===true&&
      _confirmedC15VerifyContinuity734_(port,authority,legacy,restore,live)))fail('RESTORE');
- const linked=Object.keys(batch).filter(k=>k.startsWith(root)&&/^(rolling734_|pilot734_|market_source_|market_replay_|joint_auto_|joint_market734_|archive_day_)/.test(k.slice(root.length))).sort();
- const effectsSha=h(linked.map(k=>{
-  if(/^(rolling734_|pilot734_|joint_market734_|archive_day_)/.test(k.slice(root.length))&&
-    ['STARTED','PERSISTED'].includes(JSON.parse(batch[k])?.state))fail('FINANCE_UNCERTAIN');
-  return [k,h(batch[k])];
- }));
  const snapshot=authority.io.lock(()=>{
   if(port.getPending()!==null||h(port.getHead())!==h(live.head))fail('HEAD');
   return authority.io.readState();
  });
  if(snapshot.generation!==live.snapshotGeneration||!snapshot.digest)fail('SNAPSHOT');
- const history=_confirmedC15Historical734_(env,legacy,port,authority,restore,live,a.active.sha);
- const days=new Map(),groups=new Map(),required=new Set();
- const pin=k=>{const v=batch[root+k]??null;if(env.get(root+k)!==v)fail('PIN_DRIFT');return v};
+ const days=new Map(),groups=new Map(),required=new Set(),requiredHistory=()=>{
+  const r=restore.head?.snapshot;
+  if(!r||!restore.snapshotDigest||!restore.journalSha)return null;
+  if(c(r)===c(live.head.snapshot))return h(snapshot.journal)===restore.journalSha&&snapshot.digest===restore.snapshotDigest?snapshot:null;
+  const f=port.readObject(r);
+  if(f?.name!==r.name||env.hash(f.text)!==r.sha)return null;
+  const e=JSON.parse(f.text),v=e.value;
+  if(e.kind!=='snapshot'||e.epoch!==legacy.epoch||e.seq!==r.seq||!v||v.generation!==r.seq||
+   v.digest!==restore.snapshotDigest||h(v.journal)!==restore.journalSha||
+   env.hash(JSON.stringify(_verifyIndependentSnapshotRows_(v.rows)))!==v.digest)return null;
+  return v;
+ };
+ const classifier=_c46HistoricalEffects734_(env,legacy,snapshot,live,batch,requiredHistory),effectsSha=classifier.effectsSha;
  function result(date){
-  if(days.has(date))return days.get(date);
-  const raw=pin('joint_market734_'+date),j=JSON.parse(raw||'null');
-  const side=['consent','publish','save'].map(k=>pin('archive_day_'+date+'_'+k));
-  let proof=null;
-  if(raw!==null){
-   if(j?.state!=='VERIFIED_READBACK')fail('FINANCE_UNCERTAIN');
-   const old=history.lookup(date);
-   if(old)proof=old.readbackSha;
-   else{
-    const pub=_confirmedC15VerifiedTask734_(env,legacy,authority,{date},live.source);
-    const saved=_confirmedC15VerifiedEvaluation734_(env,legacy,authority,{date},live,port,snapshot.digest);
-    if(!pub||!saved)fail('READBACK');
-    proof=h([pub,saved]);
-   }
-   if(!proof)fail('READBACK');
-  }
-  if(!proof&&(snapshot.rows.some(r=>r[0]===date)||snapshot.journal.some(j=>j.dates.includes(date))))fail('DETACHED_RESULT');
-  if(side.some(x=>x!==null))fail('ARCHIVE_RECONCILE');
-  const v={date,proof,journalSha:h(raw)};days.set(date,v);return v;
+  if(!days.has(date))days.set(date,classifier.result(date));
+  return days.get(date);
  }
  const tasks=m.work.tasks;
  const rank=r=>['C_JOINT_DATE','C_EVALUATE_DATE','C_HISTORY_DATE'].indexOf(r);
@@ -576,13 +563,15 @@ function _c46Outstanding734_(env,legacy,basis,state,batch,priorRef=null,historic
   }
   groups.get(key).occurrences.push({position:i,windowSha:w.windowSha,ack:w.priorAck,deferred:m.deferred?.position===i});
  });
- history.stable();
+ classifier.stable();
+ if(port.getPending()!==null||h(port.getHead())!==h(live.head))fail('HEAD_DRIFT');
+ const historicalEvidence=classifier.evidence(),historicalEvidenceRefs=historicalEvidence.map(x=>x.ref);
  const body={schema:'C46_LEGACY_OBLIGATIONS_V1',lineage,referenceOnly:!!reviewOnly,exact:m.exact,clock:b.clock,work:b.work,approval:b.approval,
   restore:b.restore,raw:b.raw,head:b.head,source:b.source,snapshot:b.snapshotGeneration,inventory:b.inventory,
   route:{epoch:state.epoch,candidateSha:state.candidateSha,roles:state.roles,retainedRef:state.retainedRef??null,
    priorPermitSha:h(state.retainedPermit??null)},deferred:m.deferred,terminal:m.rebindTerminalSha,
-  effectsSha,snapshotDigest:snapshot.digest,results:[...days.values()],groups:[...groups.values()],requiredDates:[...required].sort(),executionAuthorized:false};
- return {body,sha:h(body)};
+  effectsSha,historicalEffects:classifier.effects,historicalEvidenceRefs,snapshotDigest:snapshot.digest,results:[...days.values()],groups:[...groups.values()],requiredDates:[...required].sort(),executionAuthorized:false};
+ return {body,sha:h(body),historicalEvidence};
 }
 
 // Same immutable release at both CAS boundaries. No separate authority or clock repair.

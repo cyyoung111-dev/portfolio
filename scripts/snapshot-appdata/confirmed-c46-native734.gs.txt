@@ -48,7 +48,9 @@ function _c46NativeRouteStore734_(cfg,roles){
  }
  function cas(before,next,guard=null){
   const expected=c(before),text=c(next);
-  if(next.revision!==before.revision+1||Utilities.newBlob(text).getBytes().length>8000)return false;
+   const legacyClaimOnly=before.mode==='LEGACY'&&next.mode==='LEGACY'&&next.revision===before.revision&&
+   c({...before,claims:next.claims})===text;
+  if(!legacyClaimOnly&&next.revision!==before.revision+1||Utilities.newBlob(text).getBytes().length>8000)return false;
   const changing=before.mode!==next.mode||c(before.inventory??null)!==c(next.inventory??null);
   if(changing){
     const physical=_snapshotGasOwnerTriggerInventory_();
@@ -174,11 +176,77 @@ function _c46NativeFinancial734_(cfg,roles,route,transport,checks){
   bindRun(lease,id){run=lease?{...lease,outer:id}:null;storage.beginInvocation();}};
 }
 
+function _c46ValidateUnboundLegacy734_(props,role,event){
+ const cfg=JSON.parse(props.getProperty('confirmed_install_config_v1')||'null');
+ const roles={DISPATCH:'runConfirmedC15Dispatcher734',BACKUP:'runConfirmedPortableBackup2230',CONTROL:'ownerRefreshSingleWriterClock734'};
+ if(!cfg||cfg.projectId!==ScriptApp.getScriptId()||!roles[role]||!event?.triggerUid)throw Error('C46_OWNER_INPUTS_REQUIRED');
+ const renewal=JSON.parse(props.getProperty('confirmed_install_'+cfg.epoch+'_renew_uid_734')||'null');
+ const expected=role==='CONTROL'?renewal?.uid:cfg.triggers?.[roles[role]]?.uid;
+ if(!expected||expected!==event.triggerUid||role==='CONTROL'&&['epoch','projectId','cloudAppId'].some(k=>renewal[k]!==cfg[k]))
+  throw Error('C46_OWNER_UID');
+}
+function _c46UnboundLegacyClear734_(all){
+ return !['DISPATCH','BACKUP','CONTROL'].some(r=>all['portfolio_c46_unbound_legacy_claim_'+r]!==undefined);
+}
+
+// Exact source verification is separate from the existing C15 economic
+// consumer SHA. Partial hook installation does not authorize a cutover.
+function _c46VerifiedTransitionHooks734_(env,roles){
+ const c=_confirmedInputCanonical_,h=x=>env.hash(c(x)),ok=(x,k)=>{if(!x)throw Error('C46_HOOK_'+k)};
+ ok(typeof _c46TransitionHookManifest734_==='function'&&typeof _c46LegacyDispatcherSource734_==='function'&&typeof _c46TransitionHookRuntimeSha734_==='function','MISSING');
+ const p=_c46TransitionHookManifest734_(),hex=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+ const handlers={DISPATCH:[typeof runConfirmedC15Dispatcher734==='function'?runConfirmedC15Dispatcher734:null,typeof _c46OriginalDISPATCH734_==='function'?_c46OriginalDISPATCH734_:null,'runConfirmedC15Dispatcher734'],
+  BACKUP:[typeof runConfirmedPortableBackup2230==='function'?runConfirmedPortableBackup2230:null,typeof _c46OriginalBACKUP734_==='function'?_c46OriginalBACKUP734_:null,'runConfirmedPortableBackup2230'],
+  CONTROL:[typeof ownerRefreshSingleWriterClock734==='function'?ownerRefreshSingleWriterClock734:null,typeof _c46OriginalCONTROL734_==='function'?_c46OriginalCONTROL734_:null,'ownerRefreshSingleWriterClock734']};
+ ok(p?.schema==='C46_EXACT_HOOK_BUNDLE_V1'&&hex(p.runtimeSha)&&hex(p.consumerSha)&&hex(p.consumerOriginalSha)&&
+  _c46TransitionHookRuntimeSha734_(env.hash)===p.runtimeSha&&
+  env.hash(String(_ownerC46Runtime734_)+'\nfunction _c46Callback734_(role,event,legacy){return _ownerC46Runtime734_().callback(role,event,legacy);}\n')===p.runtimeSha,'RUNTIME');
+ const consumer=String(_rollingPublicationConsumerSha734_),old="typeof runConfirmedC15Dispatcher734==='function'?runConfirmedC15Dispatcher734:'C15_ENTRY_MISSING'",next="_c46LegacyDispatcherSource734_(hash)";
+ ok(env.hash(consumer)===p.consumerSha&&consumer.split(next).length===2&&env.hash(consumer.replace(next,old))===p.consumerOriginalSha,'CONSUMER');
+ for(const role of Object.keys(handlers)){
+  const [fn,original,name]=handlers[role],v=p.callbacks?.[role],privateName='_c46Original'+role+'734_';
+  const wrapper='function '+name+'(event){return _c46Callback734_("'+role+'",event,'+privateName+');}';
+  ok(fn&&original&&v?.name===name&&v.privateName===privateName&&String(fn)===wrapper&&env.hash(wrapper)===v.wrapperSha&&
+   env.hash(String(original))===v.renamedSha&&env.hash(String(original).replace('function '+privateName+'(','function '+name+'('))===v.originalSha,'CALLBACK');
+ }
+ ok(env.hash(_c46LegacyDispatcherSource734_(env.hash))===p.callbacks.DISPATCH.originalSha,'LEGACY_CONSUMER');
+ return {manifestSha:h(p),roles,maximumLegacyExecutionMs:360000,executionAuthorized:false};
+}
+function _c46HookQuiescence734_(hooks,approvedAt,now){
+ return hooks?.maximumLegacyExecutionMs===360000&&Number.isSafeInteger(approvedAt)&&Number.isSafeInteger(now)&&
+  now>=approvedAt+hooks.maximumLegacyExecutionMs;
+}
+
 // Only a reviewed private binding may supply the policy/contract inputs.
 // Missing bootstrap, invalid inventory or an uncertain claim never falls back.
 function _c46Callback734_(role,event,original){
  if(typeof _c46ReviewedOwnerInputs734_!=='function')throw Error('C46_OWNER_INPUTS_REQUIRED');
- const start=Date.now(),input=_c46ReviewedOwnerInputs734_(role,event,start);
+ const start=Date.now(),props=PropertiesService.getScriptProperties();
+ // Installation may be partial and the passive route may not yet exist.
+ // Claim the unbound invocation under the same ScriptLock used to seed
+ // the route; release before calling any legacy code that takes its own lock.
+ const routeKey='portfolio_c46_operating_route_v1',unboundKey='portfolio_c46_unbound_legacy_claim_'+role;
+ if(props.getProperty(routeKey)===null){
+  const lock=LockService.getScriptLock();if(!lock.tryLock(100))return {status:'BUSY_OR_HELD'};
+  let claimed=false,id=null;
+  try{
+   if(props.getProperty(routeKey)===null){
+    _c46ValidateUnboundLegacy734_(props,role,event);
+    const old=JSON.parse(props.getProperty(unboundKey)||'null');
+    if(old&&(!Number.isSafeInteger(old.startedAt)||old.uid!==event.triggerUid||start-old.startedAt<360000))return {status:'BUSY_OR_HELD'};
+    id=JSON.stringify({uid:event.triggerUid,startedAt:start});
+    props.setProperty(unboundKey,id);if(props.getProperty(unboundKey)!==id)throw Error('C46_UNBOUND_CLAIM');
+    claimed=true;
+   }
+  }finally{lock.releaseLock();}
+  if(claimed){
+   try{return original(event)}
+   finally{
+    if(lock.tryLock(100))try{if(props.getProperty(routeKey)===null&&props.getProperty(unboundKey)===id)props.deleteProperty(unboundKey)}finally{lock.releaseLock()}
+   }
+  }
+ }
+ const input=_c46ReviewedOwnerInputs734_(role,event,start);
  if(input.inert)return {status:'INERT'};
  const {cfg,legacyCfg,host,deadline,store,state,hash}=input;
  if(state){
@@ -188,7 +256,7 @@ function _c46Callback734_(role,event,original){
   if(state.claims[role])return {status:'BUSY_OR_HELD'};
   const id=hash([state.revision,state.mode,role,event.triggerUid,start]);
   const claims={...state.claims,[role]:{id,startedAt:start}};
-  if(!store.cas(state,{...state,claims,revision:state.revision+1}))return {status:'BUSY_OR_HELD'};
+  if(!store.cas(state,{...state,claims}))return {status:'BUSY_OR_HELD'};
   const result=original(event);
   const properties=PropertiesService.getScriptProperties();
   if(properties.getProperty('confirmed_input_v1_'+legacyCfg.epoch+'_pending')!==null||
@@ -197,7 +265,7 @@ function _c46Callback734_(role,event,original){
    const s=store.read();
    if(!['LEGACY','DRAINING'].includes(s.mode)||s.claims[role]?.id!==id)break;
    const left={...s.claims};delete left[role];
-   if(store.cas(s,{...s,claims:left,revision:s.revision+1}))return result;
+   if(store.cas(s,{...s,claims:left,revision:s.mode==='LEGACY'?s.revision:s.revision+1}))return result;
   }
   return {status:'CLOSE_HELD'};
  }
@@ -296,6 +364,10 @@ function _c46ReviewedOwnerInputs734_(role,event,start){
  if(state.mode!=='C46'||!state.binding)fail('MODE');
  const {key,pin,rec,cfg,base,index,control,lease,now,saveReserveMs,hardEnd}=
   _c46ExecutionRelease734_(env,legacyCfg,store,state,start);
+ if(state.transferSha){
+  const hooks=_c46VerifiedTransitionHooks734_(env,state.roles);
+  if(!rec.hookProof||c(rec.hookProof.hooks)!==c(hooks)||!_c46HookQuiescence734_(hooks,rec.hookProof.observedAt,env.now()))fail('HOOK_BINDING');
+ }
  const installed=_makeConfirmedInstalledOwnerPorts_(env);
  if(!installed?.operatingIo||installed.cfg?.projectId!==ScriptApp.getScriptId())fail('INSTALLATION_UNBOUND');
  if(typeof installed.ownerIo?.c46!=='function'||c(installed.cfg)!==c(legacyCfg))fail('PRIVATE_BUSINESS_PORTS_REQUIRED');
@@ -1045,6 +1117,7 @@ function _c46Commission734_(action='INSPECT',page){
  };
  ok(bound(),'STALE');
  if(!all[key]){
+  if(!_c46UnboundLegacyClear734_(all))return result('UNBOUND_LEGACY_BUSY');
   if(action!=='SEED')return result('INACTIVE_ROUTE_NOT_PROVISIONED',true);
   // Exact pre-reviewed namespace inventory. Never issue another ID or
   // create immutable content while provisioning the passive route.
@@ -1053,7 +1126,7 @@ function _c46Commission734_(action='INSPECT',page){
   const expected={...all};
   ok(c(_snapshotGasOwnerTriggerInventory_())===c(inventory),'UID_DRIFT');
   io.tryLock(()=>{
-   ok(bound()&&c(props.getProperties())===c(all),'RACE');
+   ok(bound()&&_c46UnboundLegacyClear734_(props.getProperties())&&c(props.getProperties())===c(all),'RACE');
    for(const [k,v] of Object.entries(seeds))ok(all[k]===undefined||all[k]===v,'SEED_CONFLICT');
    for(const [k,v] of Object.entries(seeds)){
     if(all[k]===undefined)props.setProperty(k,v);

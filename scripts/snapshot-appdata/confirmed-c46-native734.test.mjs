@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {compileC46Callbacks,reverseC46Callbacks} from './confirmed-c46-callbacks734.mjs';
+import {compileC46Callbacks,reverseC46Callbacks,compileC46TransitionHooks,reverseC46TransitionHooks} from './confirmed-c46-callbacks734.mjs';
 const load=n=>readFileSync(new URL(n+'.gs.txt',import.meta.url),'utf8');
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const cfg={projectId:'p',epoch:'isolated_native',candidateSha:hash('candidate'),externalFolderId:'external_folder_id',integration:'C46',commonConnection:true};
@@ -11,7 +11,7 @@ const names=['runConfirmedC15Dispatcher734','runConfirmedPortableBackup2230','ow
 const roles={DISPATCH:'d',BACKUP:'b',CONTROL:'c'};
 function fixture(){
  const db=new Map(),state={busy:false,loss:false,writes:0};
- const props={getProperties:()=>Object.fromEntries(db),getProperty:k=>db.get(k)??null,setProperty(k,v){db.set(k,v);state.writes++;if(state.loss)throw Error('ACK')}};
+ const props={getProperties:()=>Object.fromEntries(db),getProperty:k=>db.get(k)??null,setProperty(k,v){db.set(k,v);state.writes++;if(state.loss)throw Error('ACK')},deleteProperty:k=>db.delete(k)};
  const triggers=names.map((handler,i)=>({handler,uid:Object.values(roles)[i],eventType:'CLOCK'}));
  const x=vm.createContext({ScriptApp:{getScriptId:()=>cfg.projectId},PropertiesService:{getScriptProperties:()=>props},
   LockService:{getScriptLock:()=>({tryLock:()=>!state.busy,releaseLock(){}})},Utilities:{newBlob:t=>({getBytes:()=>Buffer.from(t)})},
@@ -818,4 +818,105 @@ test('preservation fixed-ID collision, UTF-8 root reserve and restart without st
  assert.equal(f.lane().recoverExternal(f.state.root.preservation.externalAnchor).receipts,38);
  const anchor=f.state.root.preservation.externalAnchor;
  f.external.set(anchor.sha,'{}');assert.throws(()=>f.lane().recoverExternal(anchor),/EXTERNAL/);
+});
+
+test('exact hook bundle preserves old economic consumer source during partial attachment and reverses',async()=>{
+ const {commissionUnit}=await import('./confirmed-c46-commission734.mjs'),{text,manifest}=commissionUnit(true);
+ const {x,db,c,key,initial,triggers}=fixture();
+ const original=Object.fromEntries(names.map((n,i)=>[n,'function '+n+'(event){return {outcome:"LEGACY",role:"'+Object.keys(roles)[i]+'"};}']));
+ const expected=Object.fromEntries(names.map(n=>[n,hash(original[n])]));
+ const consumer="function _rollingPublicationConsumerSha734_(hash){return hash(JSON.stringify([typeof runConfirmedC15Dispatcher734==='function'?runConfirmedC15Dispatcher734:'C15_ENTRY_MISSING'].map(fn=>String(fn))));}";
+ const bundle=compileC46TransitionHooks(original,expected,consumer,hash(consumer),manifest.sha256);
+ for(const n of names)vm.runInContext(original[n],x);
+ vm.runInContext(consumer,x);const old=x._rollingPublicationConsumerSha734_(hash);
+ // The compiled runtime may be installed before any callback is changed.
+ vm.runInContext(text,x);vm.runInContext(bundle.support+'\n'+bundle.consumer.code,x);
+ assert.equal(x._rollingPublicationConsumerSha734_(hash),old);
+ const legacy={projectId:cfg.projectId,cloudAppId:'cloud',epoch:'legacy',triggers:{runConfirmedC15Dispatcher734:{uid:'d'},runConfirmedPortableBackup2230:{uid:'b'}}};
+ db.set('confirmed_install_config_v1',c(legacy));db.set('confirmed_install_legacy_renew_uid_734',c({uid:'c',epoch:'legacy',projectId:cfg.projectId,cloudAppId:'cloud'}));
+ // No passive route: exact LEGACY callback still runs, but cannot create an
+ // unbound candidate or leave a successful execution claim behind.
+ vm.runInContext(bundle.callbacks[names[0]].code,x);
+ assert.equal(x._rollingPublicationConsumerSha734_(hash),old);
+ assert.equal(x[names[0]]({triggerUid:'d'}).outcome,'LEGACY');assert.equal(db.has('portfolio_c46_unbound_legacy_claim_DISPATCH'),false);
+ assert.throws(()=>x[names[0]]({triggerUid:'wrong'}),/UID/);
+ db.set(key,'malformed');assert.throws(()=>x[names[0]]({triggerUid:'d'}));db.delete(key);
+ for(const n of names.slice(1))vm.runInContext(bundle.callbacks[n].code,x);
+ assert.equal(x._rollingPublicationConsumerSha734_(hash),old);
+ assert.deepEqual(reverseC46TransitionHooks({support:bundle.support,consumer:bundle.consumer.code,callbacks:Object.fromEntries(names.map(n=>[n,bundle.callbacks[n].code]))},bundle),{consumer,callbacks:original});
+ const current=x._ownerC46Runtime734_();
+ // full source verifier tested through generated runtime export below.
+ assert.equal(current.verifyHooks({hash,now:()=>Date.now()},roles).manifestSha,hash(c(bundle.manifest)));
+ assert.equal(current.hooksQuiescent({maximumLegacyExecutionMs:360000},1000,360999),false);
+ assert.equal(current.hooksQuiescent({maximumLegacyExecutionMs:360000},1000,361000),true);
+ vm.runInContext('function ownerRefreshSingleWriterClock734(){return 9;}',x);assert.throws(()=>current.verifyHooks({hash},roles),/HOOK_CALLBACK/);
+});
+
+test('common historical intake independently reconciles both retained PERSISTED schemas and full archive side linkage',()=>{
+ const x=vm.createContext({});
+ for(const n of ['confirmed-input-manifest','confirmed-financial-calculator','independent-writer-gate','confirmed-source-publication','confirmed-c46-historical-effects734'])vm.runInContext(load(n),x);
+ const c=x._confirmedInputCanonical_,h=v=>hash(c(v)),legacy={epoch:'legacy',projectId:'project',cloudAppId:'app',packageSha:hash('package')};
+ const root='confirmed_install_'+legacy.epoch+'_',db=new Map(),files=new Map(),now=Date.parse('2027-01-02T00:00:00Z'),date=['2026-11-10','2026-11-11','2026-11-12','2026-11-13'];
+ const src=n=>({ledgerSha:hash('ledger'+n),navSha:hash('nav'+n),manifestSha:hash('source'+n),sourceGeneration:n});
+ const rows=date.map((d,i)=>[d,'005930','Stock',1,2,3,4,5,6,i+7,'KRW','a']),journal=[];
+ for(let i=0;i<rows.length;i++){
+  const source=src(i+2),beforeDigest=hash(JSON.stringify(rows.slice(0,i))),afterDigest=hash(JSON.stringify(rows.slice(0,i+1))),eventId=x._confirmedInputWorkKey_(legacy.epoch,'DAILY_CLOSE',date[i],source,hash),
+   batch=[{date:date[i],rows:[rows[i]]}],generation=i+2;
+  journal.push({eventId,source,generation,dates:[date[i]],beforeDigest,afterDigest,outcome:'PERSISTED',batchSha:hash(JSON.stringify(batch)),
+   payloadSha:hash(JSON.stringify([legacy.epoch,eventId,generation-1,beforeDigest,source,batch]))});
+ }
+ const snapshot={generation:5,rows,journal,source:src(5),digest:hash(JSON.stringify(rows))},live={pending:false,snapshotGeneration:5,source:src(5)};
+ const put=(kind,body)=>{const text=c({...legacy,kind,...body}),sha=hash(text),ref={id:sha.slice(0,24),sha,name:'portfolio-owner-'+legacy.epoch+'-'+kind+'-'+sha+'.json'};
+  files.set(ref.id,{text,name:ref.name});return ref};
+ const set=(k,v)=>db.set(root+k,c(v)),env={hash,get:k=>db.get(k)??null,now:()=>now,readAppData:r=>files.get(r.id)};
+ const d=date[0],before=src(1),after=src(2),controlSha=h('control'),policySha=h('policy'),rowsSha=h([rows[0]]),impactSha=h([{date:d,rowsSha}]);
+ const kinds=['closingPrices','fundUnits','fx','ledger','nav','referenceData'],nonMarket=['ledger','fundUnits','referenceData'],data={},evidence={},refs=[],proofs=[];
+ for(const k of kinds){data[k]=[k];evidence[k]={confirmed:true,contentSha:h(data[k])};}
+ const close=put('joint-closeout-evidence-734',{scope:'EXACT_INDEPENDENT_CLOSEOUT734',ownerReviewed:true,targetDate:d,expectedSource:before,
+  components:Object.fromEntries(nonMarket.map(k=>[k,{sha:evidence[k].contentSha}]))});
+ for(const k of kinds){const status=nonMarket.includes(k)?'UNCHANGED_VERIFIED':'CHANGED_VERIFIED',proofSha=nonMarket.includes(k)?close.sha:h(k);
+  const ref=put('joint-input-evidence-734',{ownerReviewed:true,component:k,targetDate:d,coverageThrough:d,controlSha,expectedSource:before,
+   independentEvidenceSha:proofSha,status,data:data[k],evidence:evidence[k],evidenceRefs:nonMarket.includes(k)?[close]:[]});
+  refs.push({kind:k,ref});proofs.push({kind:k,status,receiptSha:ref.sha,proofSha});
+ }
+ const reviewSha=h({date:d,source:before,controlSha,next:after,proofs,impactSha});
+ const ready=put('operating-readiness-review',{scope:'EXACT_SOURCE_DATE_REGULAR_ROUTE_LEASE_REBIND',sourceEvidenceVerified:true,date:d,source:after,rowsSha});
+ const reviewRef=put('publication-review',{ownerReviewed:true,sourceEvidenceVerified:true,expectedSource:before,data,evidence,
+  jointMarketReview734:{scope:'EXACT_JOINT_MARKET_DAY734',date:d,controlSha,refs,reviewSha,impactSha},
+  targets:[{route:'DEVICE',date:d,source:after,confirmed:true,reviewSha}],operatingReadinessRef:ready});
+ set('joint_market734_'+d,{state:'PERSISTED',targetDate:d,controlSha,policySha,followupPlanSha:h('followup'),expectedSource:before,
+  source:after,reviewRef,closeoutRefSha:close.sha,impactDates:[d]});
+ const d2=date[1],impacts=[{date:d2,rowsSha:h([rows[1]])}],pRef=put('joint-cash-policy-734',{ownerApproved:true}),
+  evidenceRef=put('joint-cash-evidence-734',{date:d2,policyRef:pRef,controlSha,source:src(2),nextSource:src(3)});
+ const approval={sourceKind:'JOINT_CASH',date:d2,policyRef:pRef,jointEvidenceRef:evidenceRef,controlSha,impactSha:h(impacts),expectedSource:src(2),nextSource:src(3)};
+ const ref2=put('publication-review',{sourceEvidenceVerified:true,expectedSource:src(2),policyApproval:approval,
+  targets:[{route:'DEVICE',date:d2,source:src(3),confirmed:true,reviewSha:evidenceRef.sha}]});
+ const intent={date:d2,policySha:pRef.sha,evidenceSha:evidenceRef.sha,controlSha,reviewRef:ref2,reviewSha:ref2.sha,
+  expectedSource:src(2),nextSource:src(3),impacts};
+ set('joint_market734_'+d2,{state:'PERSISTED',intent,claimedAt:now-10000,persistedAt:now-8000,publicationSha:h('original publication')});
+ // The existing full policy verifier is an independent already-tested
+ // boundary. The common intake must require it, never infer approval.
+ let verifyCalls=0;x._verifyJointCashRecord734_=(e,cfg,v,active)=>{verifyCalls++;return active===false&&c(v.policyApproval)===c(approval)&&
+  x._readJointCashRecord734_(e,cfg,pRef,'joint-cash-policy-734').ownerApproved===true};
+ const d3=date[2],link=put('archive-day-734',{scope:'ARCHIVE_REPLAY_ONLY',ownerReviewed:true,date:d3,expectedSource:src(3),controlSha});
+ const p={date:d3,base:src(3),source:src(4),controlSha,archiveSha:link.sha,rowsSha:h([rows[2]]),
+  head:{generation:journal[2].generation-1,digest:journal[2].beforeDigest}};
+ const archiveRef={sha:h('archive bytes')},restoreRef=put('archive-day-restore-734',{scope:'EXACT_ARCHIVE_DAY_734',ownerReviewed:true,
+  action:'restore',date:d3,proof:p,restored:p,readbackVerified:true,archiveRef});
+ const consentRef=put('archive-day-consent-734',{scope:'ARCHIVE_EXACT_RECOVERY_CONSENT_734',ownerReviewed:true,date:d3,
+  proof:p,linkRef:link,restoreRef,backupSha:archiveRef.sha,approvalReceipt:'exact approval',reviewedAt:now-10000,expiresAt:now-1000});
+ set('archive_day_'+d3,link);set('archive_day_'+d3+'_restore',restoreRef);set('archive_day_'+d3+'_consent',consentRef);
+ for(const action of ['publish','save'])set('archive_day_'+d3+'_'+action,put('archive-day-'+action+'-734',{scope:'EXACT_ARCHIVE_DAY_734',ownerReviewed:true,
+  action,date:d3,proof:p,archiveSha:archiveRef.sha,consentRef,reviewedAt:now-9000,notBefore:now-8000,expiresAt:now-2000}));
+ let baselineReads=0;
+ const open=(s=snapshot,base=()=>{baselineReads++;return snapshot})=>x._c46HistoricalEffects734_(env,legacy,s,live,Object.fromEntries(db),base);
+ const prior=c([...db]),intake=open();assert.equal(intake.effects.length,3);
+ assert.ok(intake.result(d).proof&&intake.result(d2).proof&&intake.result(d3).proof);assert.equal(verifyCalls,1);
+ assert.ok(intake.result(date[3]).proof);assert.equal(baselineReads,1);intake.stable();assert.equal(c([...db]),prior);
+ assert.throws(()=>open(snapshot,()=>null).result(date[3]),/DETACHED_RESULT/);
+ const changed=JSON.parse(c(snapshot));changed.rows[0][3]++;changed.digest=hash(JSON.stringify(changed.rows));
+ assert.throws(()=>open(changed),/ROW_JOURNAL/);
+ const oldReview=files.get(ref2.id);files.set(ref2.id,{...oldReview,text:oldReview.text+' '});assert.throws(open,/EVIDENCE_DIGEST/);files.set(ref2.id,oldReview);
+ const old=db.get(root+'joint_market734_'+d2);set('joint_market734_'+d2,{state:'STARTED',intent});assert.throws(open,/FINANCE_UNCERTAIN/);db.set(root+'joint_market734_'+d2,old);
+ const saveKey=root+'archive_day_'+d3+'_save',saved=db.get(saveKey);db.delete(saveKey);assert.throws(open,/ARCHIVE_MEMBER/);db.set(saveKey,saved);
 });

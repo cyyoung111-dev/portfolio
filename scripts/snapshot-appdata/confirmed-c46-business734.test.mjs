@@ -939,7 +939,7 @@ test('C46 owner epoch brackets renewal once and fences DRAIN against subsequent 
  const stale=scenario();stale.set('c15_change_epoch',3);assert.equal(stale.drain(stale.sample()),false)
 })
 
-for(const exercise of [true,false,'mixed','official'])test(exercise+' C46 owner transfer through compiled entry, review, prepare, release, rollback and callbacks',async()=>{
+for(const exercise of [true,false,'mixed','official','horizon'])test(exercise+' C46 owner transfer through compiled entry, review, prepare, release, rollback and callbacks',async()=>{
  const {commissionUnit}=await import('./confirmed-c46-commission734.mjs')
  const official=exercise==='official',mixed=exercise==='mixed'||official,f=fixedIdFixture(mixed?seeded(false,'2027-01-04',true,'2026-12-28'):seeded()),{x,c,h,env,db,legacy,cfg,base,now,terms,bundle}=f;
  const required=mixed?['2026-12-29','2026-12-30','2026-12-31','2027-01-02','2027-01-03','2027-01-04']:[terms.days[0].plan.date];
@@ -985,6 +985,7 @@ for(const exercise of [true,false,'mixed','official'])test(exercise+' C46 owner 
  _confirmedInstalledOwnerGasEnv734_=()=>fixtureEnv;
  _c46ReadEpoch734_=()=>()=>({basis:fixtureBasis,all:PropertiesService.getScriptProperties().getProperties()});
  _c46ColdProjection734_=()=>fixtureProjection;
+ _c46VerifiedTransitionHooks734_=()=>fixtureHooks;
  _c46ColdRecover734_=(cfg,p,l,mode)=>{if(mode==='VERSIONS_ONLY')return {versionsVerified:true};fixtureColdReads.count++;return fixtureCopy};
  _openConfirmedPortableBackup_=()=>fixtureCopy.restored;
  const realPorts=_makeConfirmedInstalledOwnerPorts_;
@@ -1017,7 +1018,7 @@ for(const exercise of [true,false,'mixed','official'])test(exercise+' C46 owner 
  const plan={...body,required:requiredRefs,planSha:h(body),readOnly:true,activationAuthorized:false}
  x.fixtureColdReads={count:0};
  x.fixtureCopy={restored,value:{projection,retained:{legacyRetention:retention},plan,evidence:[{ref:r,text:oldRead(r).text}]}}
- x.fixtureEnv=env;x.fixtureProjection=projection;x.fixtureBasis={view:{head,pending:false},dueStatus:'POINTER_MISMATCH',inventory:x._snapshotGasOwnerTriggerInventory_(),a:{expiresAt:now+900000,consumerSha:h('old')},roles,until:now+700000}
+ x.fixtureEnv=env;x.fixtureProjection=projection;x.fixtureBasis={view:{head,pending:false},dueStatus:'POINTER_MISMATCH',clean:()=>true,inventory:x._snapshotGasOwnerTriggerInventory_(),a:{expiresAt:now+900000,consumerSha:h('old')},roles,until:now+700000}
  let archiveReads=0,archiveVersion='5',archiveMeta=0;
  const oldMeta=x.Drive.Files.get;
  x.Drive.Files.get=(id,...args)=>id===archive.id?(archiveMeta++,{id,name:archive.name,version:archiveVersion,parents:[cfg.externalFolderId],ownedByMe:true,shared:false,trashed:false,spaces:['drive']}):oldMeta(id,...args);
@@ -1077,7 +1078,13 @@ for(const exercise of [true,false,'mixed','official'])test(exercise+' C46 owner 
    extracts:[{sourceDate:date,provider:'NH_REGULAR_CLOSE',rows:[[date,'005930',125]]}]});
  }
  db.set(prefix+'market_source_plan_ref',c(legacyPlan));
- const proposal={baselineSha:projection.sha,runtimeBodySha:projection.body.runtimeBodySha,consumerSha:h('old'),ceiling:now+900000}
+ x.fixtureHooks={manifestSha:h('verified full hook bundle'),roles,maximumLegacyExecutionMs:360000,executionAuthorized:false};
+ const proposal={baselineSha:projection.sha,runtimeBodySha:projection.body.runtimeBodySha,consumerSha:h('old'),ceiling:now+900000,hookManifestSha:x.fixtureHooks.manifestSha}
+ const coldAt=exercise==='horizon'?now-1000:now-390000,coldBinding={scope:'C46_PRIVATE_ARCHIVE_ONLY',proposal,channelSha:h(channel),ceiling:proposal.ceiling,
+  from:coldAt-60000,until:coldAt+60000},coldApprovedAt=coldAt-5000,coldDigest=h(coldBinding),coldBody='APPROVE C46 '+coldBinding.scope+' '+coldDigest+' '+coldBinding.from+' '+coldBinding.until;
+ approve(200,{body:coldBody},now-coldApprovedAt);
+ x.fixtureCopy.receipt={hooks:x.fixtureHooks,hooksObservedAt:coldAt,approval:{schema:'C46_OWNER_DECISION_V1',binding:coldBinding,
+  digest:coldDigest,body:coldBody,comment:200,approvedAt:coldApprovedAt,channel,link:'https://github.com/owner/demo/issues/1000#issuecomment-200'}};
  const req={proposal,locator:{sha:h('locator')},operatingUntil:now+600000,from:now-10000,until:now+300000}
  const transfer=(a,v=req)=>x._ownerC46Runtime734_().transfer(a,v)
  const p=transfer('PROPOSE');assert.equal(p.binding.derivedTerms.schema,'C46_DERIVED_TERMS_V1');assert.equal(p.executionAuthorized,false);
@@ -1094,8 +1101,12 @@ for(const exercise of [true,false,'mixed','official'])test(exercise+' C46 owner 
  assert.deepEqual(transfer('PREPARE').seedRef,prepared.seedRef)
  assert.equal(prepared.executionAuthorized,false)
  assert.equal(read(route).mode,'LEGACY')
- const priorColdReads=x.fixtureColdReads.count,priorBodyReads=archiveReads;archiveVersion='6';assert.throws(()=>transfer('PROPOSE_RELEASE'),/VERSION/);archiveVersion='5';
+ const priorColdReads=x.fixtureColdReads.count,priorBodyReads=archiveReads;
+ db.set(prefix+'c15_due_v1',c({recomputedClean:true}));
+ archiveVersion='6';assert.throws(()=>transfer('PROPOSE_RELEASE'),/VERSION/);archiveVersion='5';
+ db.set(prefix+'joint_market734_2026-12-30',c({state:'STARTED'}));assert.throws(()=>transfer('PROPOSE_RELEASE'),/HISTORICAL_IDENTITY/);db.delete(prefix+'joint_market734_2026-12-30');
  const release=transfer('PROPOSE_RELEASE');approve(202,release,1000);req.comment=202
+ if(exercise==='horizon'){assert.throws(()=>transfer('DRAIN'),/OLD_INVOCATION_HORIZON/);assert.equal(read(route).mode,'LEGACY');return;}
  assert.throws(()=>transfer('DRAIN',{...req,comment:201}),/ACTION/)
  assert.equal(transfer('DRAIN').status,'DRAINING')
  assert.equal(transfer('DRAIN').status,'DRAINING')

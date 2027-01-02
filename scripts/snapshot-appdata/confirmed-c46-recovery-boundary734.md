@@ -1022,3 +1022,69 @@ measured quiescent window and exact readback before operational GO.
   KOFIA public transport, future KMB methodology, and operational autonomy
   are not proven by the candidate. Do not activate or declare normal
   operations until the real input/permission and readback stages pass.
+
+
+### 2027-01-02 common historical effects / physical hook candidate (not installed)
+
+- A historical financial journal is not a new Writer permission. The common
+  read-only intake distinguishes a legacy exact joint review without
+  `intent`, a joint `intent` with original immutable policy/evidence, full
+  archive link/restore/consent/publish/save records, and unchanged rows and
+  journal proven by an independently restored baseline. It verifies the
+  actual snapshot digest, exact date/event/generation/source, payload and
+  batch digests, and the schema-specific immutable review/evidence chain.
+  A retained PERSISTED record may be independently proved complete as a
+  historical fact; it stays PERSISTED in original storage. STARTED or
+  mismatched/missing historical proof remains held; a date is not skipped
+  merely because rows exist or a journal label looks terminal. Existing
+  archival side references are preserved, not treated as unconditional
+  errors. Immutable references and exact bytes used by the proof are copied
+  into the private cold archive without duplicate bytes already present in
+  its required evidence graph.
+- The actual source callbacks and the current legacy consumer-hash declaration
+  must be captured verbatim and checked against independently observed SHA-256
+  values. `compileC46TransitionHooks(original,expected,consumer,expectedConsumerSha,runtimeSha)`
+  builds a reversible bundle containing three exact existing handler wrappers,
+  renamed original bodies, the exact old consumer expression adapter, and a
+  digest-only support manifest. No repository guess for the installed
+  control callback is allowed. Verify all original/renamed/wrapper/body SHA
+  values. The legacy economic consumer hash still hashes its exact verified
+  original dispatcher source, NOT a spoofed function string or a new
+  authorization. This adapter and hook install requires its own explicit
+  operational approval. Rebind-only legacy editor tools that pin the old
+  global consumer declaration are not safe to invoke while the adapter is
+  installed without a separately reviewed updated tool.
+- Install the runtime, exact support and consumer adapter before replacing
+  each of the existing three physical handler declarations. Partial install
+  remains ordinary LEGACY: if no route exists a short lock protects only
+  an unbound execution claim, then releases before the original business
+  callback. The passive seed cannot race such a claim. Malformed routes,
+  mismatched UIDs, DRAINING or C46 never fall back to legacy. Existing LEGACY
+  claim-only CAS updates do not advance economically meaningful route
+  revision, avoiding cold proposal churn on an idle wake. Do not create,
+  delete or reassign any trigger.
+- Cold copy approval includes the exact all-three-installed hook manifest and
+  the observed hook time. PREPARE remains non-financial. DRAIN/ACTIVATE
+  require the independently verified cold decision, unchanged actual hook
+  fingerprints, no live legacy claim, stable old financial/source/work
+  lineage, and the one-time maximum prior invocation horizon (6 minutes
+  for the current bounded standard Apps Script execution quota;
+  https://developers.google.com/apps-script/guides/services/quotas).
+  Before actual deployment, confirm the applicable account execution limit
+  and the old execution list. Any intervening source reinstall/edit
+  invalidates the earlier observation: take a new cold hook observation and
+  wait its applicable bounded horizon, not a heuristic elapsed timestamp.
+  An account whose execution ceiling is not established must remain held.
+  No ScriptLock is held across business callback execution. Reverse hooks
+  only after explicitly approved and verified rollback to LEGACY.
+- Later release, DRAIN, ACTIVATE and rollback reuse the immutable PREPARE
+  historical projection only while the exact legacy financial/work/approval
+  fingerprint is unchanged. The independently verified current authority
+  and CLEAN due state are still required. A legitimate lease renewal or
+  rebuilt due cache is not in itself a new economic effect; changed source,
+  journal/approval/clock/other legacy pins invalidate transfer. Candidate
+  runtime callback independently checks installed hooks against its released
+  hook binding. The prior hooks, legacy settlement and actual old execution
+  quiescence remain unverified in real operation until the approved
+  readback; this package does not authorize installation or claim actual
+  normalization.
