@@ -1088,3 +1088,24 @@ measured quiescent window and exact readback before operational GO.
   quiescence remain unverified in real operation until the approved
   readback; this package does not authorize installation or claim actual
   normalization.
+
+
+### Common owner approval transport (candidate, not installed)
+
+A single invocation shares only the successful repository and approval-issue
+responses. The exact historical and new owner comments are individually
+retrieved and verified; no approval, comment, credentials or cache persist
+between invocations. Invalid repository/issue identity stops before downstream
+requests. A transport failure, non-200 HTTP status or malformed JSON fails
+closed with a classified error; no automatic retries. The same reader is used
+by the cold-copy and PREPARE / release / rollback paths. This preserves the
+owner, exact scope, digest, time window, original identity and fresh decision
+checks; no operational or financial permissions are granted.
+
+The compiled-entry isolated fixture counts 6 -> 4 GitHub requests for
+PREPARE, DRAIN and ACTIVATE (two channel reads and two distinct comment reads).
+The read-only proposal still checks its historical comment, and a blocked
+repository stops after one request. A past edited comment still blocks the
+next invocation. These are fixture call counts, not live GAS latency or quota
+measurements. No new schedule, token, persistent cache, public endpoint, or
+date-specific exception is introduced.

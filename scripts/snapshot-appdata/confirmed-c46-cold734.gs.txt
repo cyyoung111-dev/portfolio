@@ -166,11 +166,7 @@ function _c46Cold734_(action='PROPOSE',request={}){
    channel.emailSha!==env.hash(Session.getActiveUser().getEmail()))fail('CHANNEL');
  const binding={scope:proposal.scope,proposal,channelSha:h(channel),ceiling:proposal.ceiling,
    from:request.decision?.from,until:request.decision?.until};
- const approval=_c46TransferReview734_(channel,binding,action==='PROPOSE'?null:request.comment,env.now(),env.hash,url=>{
-  const r=UrlFetchApp.fetch(url,{method:'get',muteHttpExceptions:true,followRedirects:false});
-  if(r.getResponseCode()!==200)fail('GITHUB_UNAVAILABLE');
-  return JSON.parse(r.getContentText());
- });
+ const approval=_c46TransferReview734_(channel,binding,action==='PROPOSE'?null:request.comment,env.now(),env.hash,_c46ApprovalReader734_(channel));
  if(action==='PROPOSE')return {...summary,approval,status:'OWNER_REVIEW_REQUIRED'};
  const receipt=_c46ColdReview734_(env.hash,policy.folderId,proposal,request.decision,env.now());
  receipt.approval=approval;receipt.hooks=hooks;receipt.hooksObservedAt=env.now();

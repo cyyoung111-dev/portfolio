@@ -996,9 +996,12 @@ for(const exercise of [true,false,'mixed','official','horizon'])test(exercise+' 
  env.readAppData=r=>written.get(r.name)??oldRead(r)
  x._ownerControlRecordGasEnv1680_=()=>({...env,find:n=>written.has(n)?[written.get(n)]:[],create(name,text){
   const f={name,text,id:hash(text).slice(0,24)};written.set(name,f);return f}})
- const user={login:'owner',type:'User',id:8},comments=new Map(),fetch=x.UrlFetchApp.fetch
+ const user={login:'owner',type:'User',id:8},comments=new Map(),fetch=x.UrlFetchApp.fetch,githubReads=[];
+ let blockedRepo=false;
  x.UrlFetchApp.fetch=url=>{
   if(!url.startsWith('https://api.github.com/'))return fetch(url)
+  githubReads.push(url);
+  if(blockedRepo&&url.endsWith('/demo'))return {getResponseCode:()=>403,getContentText:()=>assert.fail('failed HTTP body must not be read')};
   const v=url.endsWith('/demo')?{id:7,full_name:'owner/demo',owner:user,archived:false,disabled:false}:url.endsWith('/1000')?
    {id:999,number:1000,state:'open',user,html_url:'https://github.com/owner/demo/issues/1000',body:'C46 owner approvals for https://github.com/owner/demo/issues/734'}:comments.get(+url.split('/').pop())
   return {getResponseCode:()=>v?200:404,getContentText:()=>c(v)}
@@ -1087,7 +1090,7 @@ for(const exercise of [true,false,'mixed','official','horizon'])test(exercise+' 
   digest:coldDigest,body:coldBody,comment:200,approvedAt:coldApprovedAt,channel,link:'https://github.com/owner/demo/issues/1000#issuecomment-200'}};
  const req={proposal,locator:{sha:h('locator')},operatingUntil:now+600000,from:now-10000,until:now+300000}
  const transfer=(a,v=req)=>x._ownerC46Runtime734_().transfer(a,v)
- const p=transfer('PROPOSE');assert.equal(p.binding.derivedTerms.schema,'C46_DERIVED_TERMS_V1');assert.equal(p.executionAuthorized,false);
+ const p=transfer('PROPOSE');assert.equal(githubReads.length,3);assert.equal(p.binding.derivedTerms.schema,'C46_DERIVED_TERMS_V1');assert.equal(p.executionAuthorized,false);
  assert.throws(()=>transfer('PROPOSE',{...req,terms}),/TERMS_CALLER_INPUT/);
  assert.throws(()=>transfer('PROPOSE',{...req,operatingUntil:now+900001}),/PRODUCER_BASIS/);
  if(mixed)assert.equal(p.binding.derivedTerms.days[0].retained.length,1);approve(201,p,5000)
@@ -1097,8 +1100,19 @@ for(const exercise of [true,false,'mixed','official','horizon'])test(exercise+' 
  assert.throws(()=>transfer('PREPARE'),/AUTHOR/);approve(201,p,5000)
  assert.throws(()=>transfer('PREPARE',{...req,until:now}),/TIME_SCOPE/)
  assert.throws(()=>transfer('PREPARE',{...req,comment:555}),/GITHUB_UNAVAILABLE/)
- const prepared=transfer('PREPARE');req.seedRef=prepared.seedRef
- assert.deepEqual(transfer('PREPARE').seedRef,prepared.seedRef)
+ githubReads.length=0;blockedRepo=true;
+ assert.throws(()=>transfer('PREPARE'),/GITHUB_UNAVAILABLE_HTTP_403/);
+ assert.equal(githubReads.length,1);blockedRepo=false;
+ githubReads.length=0;comments.get(200).body+=' altered';
+ assert.throws(()=>transfer('PREPARE'),/AUTHOR/);
+ assert.equal(githubReads.length,3);approve(200,{body:coldBody},now-coldApprovedAt);
+ githubReads.length=0;
+ const prepared=transfer('PREPARE');req.seedRef=prepared.seedRef;
+ assert.equal(githubReads.length,4);
+ assert.equal(new Set(githubReads).size,4);
+ assert.ok(githubReads[2].endsWith('/200')&&githubReads[3].endsWith('/201'));
+ githubReads.length=0;
+ assert.deepEqual(transfer('PREPARE').seedRef,prepared.seedRef);assert.equal(githubReads.length,4)
  assert.equal(prepared.executionAuthorized,false)
  assert.equal(read(route).mode,'LEGACY')
  const priorColdReads=x.fixtureColdReads.count,priorBodyReads=archiveReads;
@@ -1108,9 +1122,9 @@ for(const exercise of [true,false,'mixed','official','horizon'])test(exercise+' 
  const release=transfer('PROPOSE_RELEASE');approve(202,release,1000);req.comment=202
  if(exercise==='horizon'){assert.throws(()=>transfer('DRAIN'),/OLD_INVOCATION_HORIZON/);assert.equal(read(route).mode,'LEGACY');return;}
  assert.throws(()=>transfer('DRAIN',{...req,comment:201}),/ACTION/)
+ githubReads.length=0;assert.equal(transfer('DRAIN').status,'DRAINING');assert.equal(githubReads.length,4);
  assert.equal(transfer('DRAIN').status,'DRAINING')
- assert.equal(transfer('DRAIN').status,'DRAINING')
- assert.equal(transfer('ACTIVATE').status,'ACTIVE')
+ githubReads.length=0;assert.equal(transfer('ACTIVATE').status,'ACTIVE');assert.equal(githubReads.length,4)
  assert.equal(transfer('ACTIVATE').status,'ACTIVE');
  assert.equal(archiveReads,priorBodyReads);assert.equal(x.fixtureColdReads.count,priorColdReads);assert.ok(archiveMeta>0);
  let mailboxMedia=0,mailboxMetadata=0;

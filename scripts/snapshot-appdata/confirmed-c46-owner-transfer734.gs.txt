@@ -1,3 +1,27 @@
+// Share channel lookups only within one owner invocation. Every historical
+// and new comment is freshly verified; no cross-invocation authorization cache.
+function _c46ApprovalReader734_(channel){
+ const base='https://api.github.com/repos/'+channel.repo,issue=base+'/issues/'+channel.issue;
+ const cache=new Map(),fail=k=>{throw Error('C46_TRANSFER_GITHUB_UNAVAILABLE_'+k)};
+ return url=>{
+  const common=url===base||url===issue;
+  if(!common){
+   const prefix=base+'/issues/comments/';
+   if(!url.startsWith(prefix)||!/^\d+$/.test(url.slice(prefix.length)))fail('PATH');
+  }
+  if(common&&cache.has(url))return cache.get(url);
+  let response;
+  try{response=UrlFetchApp.fetch(url,{method:'get',headers:{Accept:'application/vnd.github+json'},muteHttpExceptions:true,followRedirects:false});}
+  catch(e){fail('TRANSPORT');}
+  const status=response.getResponseCode();
+  if(status!==200)fail('HTTP_'+status);
+  let value;
+  try{value=JSON.parse(response.getContentText());}catch(e){fail('JSON');}
+  if(!value||typeof value!=='object'||Array.isArray(value))fail('JSON');
+  if(common)cache.set(url,value);
+  return value;
+ };
+}
 // Private owner channel. The trust root is installed separately, never
 // selected by the request. Only GitHub's REST response supplies the actor.
 function _c46TransferReview734_(channel,binding,comment,now,hash,read){
@@ -13,11 +37,13 @@ function _c46TransferReview734_(channel,binding,comment,now,hash,read){
  if(comment===null)return {body,digest,binding,executionAuthorized:false};
  ok(id(comment),'COMMENT');
  const base='https://api.github.com/repos/'+repo,url='https://github.com/'+repo+'/issues/';
- const r=read(base),i=read(base+'/issues/'+issue),a=read(base+'/issues/comments/'+comment);
+ const r=read(base);
  const author=u=>u?.type==='User'&&u.id===ownerId&&u.login===login;
  ok(r.id===repoId&&r.full_name===repo&&author(r.owner)&&r.archived===false&&r.disabled===false,'REPO');
+ const i=read(base+'/issues/'+issue);
  ok(i.id===issueId&&i.number===issue&&i.state==='open'&&!i.pull_request&&author(i.user)&&
   i.html_url===url+issue&&i.body==='C46 owner approvals for '+url+'734','ISSUE');
+ const a=read(base+'/issues/comments/'+comment);
  const at=Date.parse(a.created_at);
  ok(a.id===comment&&a.issue_url===base+'/issues/'+issue&&a.html_url===url+issue+'#issuecomment-'+comment&&
   author(a.user)&&!a.performed_via_github_app&&a.author_association==='OWNER'&&a.body===body&&
@@ -75,6 +101,7 @@ function _c46OwnerTransfer734_(action,request){
  const email=Session.getActiveUser().getEmail();
  ok(channel&&email&&Session.getEffectiveUser().getEmail()===email&&channel.emailSha===hash(email)&&
   channel.projectId===ScriptApp.getScriptId()&&pin===c(channel),'IDENTITY');
+ const readApproval=_c46ApprovalReader734_(channel);
  const legacy=JSON.parse(env.get('confirmed_install_config_v1')),root='confirmed_install_'+legacy.epoch+'_';
  const installed=_makeConfirmedInstalledOwnerPorts_(env),epoch=_c46ReadEpoch734_(env,legacy,installed);
  const {basis,all}=epoch(),state=JSON.parse(all.portfolio_c46_operating_route_v1);
@@ -105,10 +132,7 @@ function _c46OwnerTransfer734_(action,request){
     decision.binding.channelSha===h(channel),'HOOK_ARCHIVE');
   // Verify the existing immutable archive decision at its issuance time.
   // No new owner approval is invented; this is the already approved cold copy.
-  const historical=_c46TransferReview734_(channel,decision.binding,decision.comment,decision.approvedAt,hash,url=>{
-   const response=UrlFetchApp.fetch(url,{method:'get',headers:{Accept:'application/vnd.github+json'},muteHttpExceptions:true,followRedirects:false});
-   ok(response.getResponseCode()===200,'GITHUB_UNAVAILABLE');return JSON.parse(response.getContentText());
-  });
+  const historical=_c46TransferReview734_(channel,decision.binding,decision.comment,decision.approvedAt,hash,readApproval);
   ok(c(historical)===c(decision),'HOOK_ARCHIVE_APPROVAL');
   hookProof={hooks,observedAt:receipt.hooksObservedAt,archiveDecisionSha:decision.digest};
   ({terms,raws}=_c46ProduceTerms734_(env,legacy,basis,cold,request,all));
@@ -167,10 +191,7 @@ function _c46OwnerTransfer734_(action,request){
  const binding={retention,copy,previousRoute:previous,hookProof,transferIdentity,projection:{body:projection.body,sha:projection.sha},scope:'PREPARE',from,until,ceiling:Math.min(basis.a.expiresAt,terms.policy.until),channelSha:h(channel),
   project:legacy.projectId,candidateSha:state.candidateSha,runtimeBodySha:proposal.runtimeBodySha,consumerSha:basis.a.consumerSha,
   roles:state.roles,projectionSha:projection.sha,archiveRef,locator,proposal,termsSha:h(terms),derivedTerms:terms,prior,revision:previous.revision,dates,closedDates};
- const verify=(b,id,recordAt)=>_c46TransferReview734_(channel,b,id,recordAt??env.now(),hash,url=>{
-  const response=UrlFetchApp.fetch(url,{method:'get',headers:{Accept:'application/vnd.github+json'},muteHttpExceptions:true,followRedirects:false});
-  ok(response.getResponseCode()===200,'GITHUB_UNAVAILABLE');return JSON.parse(response.getContentText());
- });
+ const verify=(b,id,recordAt)=>_c46TransferReview734_(channel,b,id,recordAt??env.now(),hash,readApproval);
  if(!['PROPOSE','PREPARE'].includes(action)){
   return _c46TransferSwitch734_(action,{...request,terms},{env,legacy,root,cfg,all,basis,state,store,verify,binding,policy,local,previous,priorSeed,priorPreparation});
  }
