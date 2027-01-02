@@ -14,10 +14,12 @@ export function referenceUnit(){
  const names=[['c15-dependency734','_c15ReferenceParent734_'],['c15-source-frontier734','_makeConfirmedC15Adapter734_'],['c15-dependency734','_runConfirmedC15Owner734_']];
  const parts=[],declarations=[];
  for(const [file,name] of names){
-  const source='confirmed-'+file+'.gs.txt',ctx=vm.createContext({});
+  const source='confirmed-c46-reference734.gs.txt',ctx=vm.createContext({});
   vm.runInContext(readFileSync(new URL(source,import.meta.url),'utf8'),ctx);
   const code=ctx[name].toString();
-  declarations.push({source,name,sha256:digest(code)});parts.push(code);
+  const base=vm.createContext({});
+  vm.runInContext(readFileSync(new URL('confirmed-'+file+'.gs.txt',import.meta.url),'utf8'),base);
+  declarations.push({source,name,before:base[name]?digest(base[name].toString()):null,sha256:digest(code)});parts.push(code);
  }
  const text=parts.join('\n')+'\n';
  validateGasUnit(text);
@@ -53,13 +55,13 @@ export function commissionUnit(active=false){
  // Keep legacy globals untouched, even when a candidate declaration shadows one.
  const refs=t=>[...new Set(t.match(/\b_[A-Za-z0-9]+_\b/g))];
  const symbols=new Map();
- for(const file of [...(active?['portable-backup','c2-owner734','c46-dependency-plan734','c15-dependency734']:[]),'c4-display734','c4-control734','c4-backup734','c4-packed-runtime734','c4-raw-pack734',
+ for(const file of [...(active?['portable-backup','c2-owner734','c46-dependency-plan734','c46-reference734']:[]),'c4-display734','c4-control734','c4-backup734','c4-packed-runtime734','c4-raw-pack734',
   'c4-checkpoint-calculator734','c42-public-nav734','c42-changed-input734','c42-release-connection734',
   'c45-autonomous-control734','c45-physical-connection734','c45-unified-process734',
   'c46-common-lineage734','c46-independent-lanes734','c46-native734','c46-business734']){
   const source='confirmed-'+file+'.gs.txt',ctx=vm.createContext({});
   vm.runInContext(readFileSync(new URL(source,import.meta.url),'utf8'),ctx);
-  for(const [name,fn] of Object.entries(ctx))if(typeof fn==='function'&&(file!=='c15-dependency734'||name==='_c15ReferenceParent734_'))symbols.set(name,{source,code:fn.toString()});
+  for(const [name,fn] of Object.entries(ctx))if(typeof fn==='function'&&(file!=='c46-reference734'||name==='_c15ReferenceParent734_'))symbols.set(name,{source,code:fn.toString()});
  }
  const roots=active?['_c46Callback734_','_makeC46GasCommonCandidate734_','_c46InspectPreservation734_']:[];
  const queue=new Set([...roots,...refs(parts.join('\n'))]);

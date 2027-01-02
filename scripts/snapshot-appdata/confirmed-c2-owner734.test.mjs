@@ -976,9 +976,12 @@ test('C46 compiled handoff carries fifteen elapsed occurrences through the year 
  assert.equal(calls.source+calls.writer,0)
 })
 test('C15 missed reference CAS preserves 15 occurrences through compiled C46 handoff',async()=>{
- const {commissionUnit}=await import('./confirmed-c46-commission734.mjs')
+ const {commissionUnit,referenceUnit}=await import('./confirmed-c46-commission734.mjs')
  const f=fixture({asOf:'2027-01-02'}),{x,cfg,env,b,owner,live,h,issue,put,root,t,calls}=f
  const {text}=commissionUnit(true);vm.runInContext(text,x)
+ const reference=referenceUnit()
+ for(const d of reference.manifest.declarations)assert.equal(x[d.name]?hash(x[d.name].toString()):null,d.before)
+ vm.runInContext(reference.text,x)
  const inspect=x._ownerC46Runtime734_().inspectOutstanding
  const a=owner.approval,roles={DISPATCH:'uid0',BACKUP:'uid1',CONTROL:'uid2'}
  const state={mode:'LEGACY',epoch:'test',candidateSha:h('candidate'),roles,claims:{},retainedPermit:{until:t.now-1}}

@@ -535,7 +535,7 @@ function _makeConfirmedOperatingEntry_(runtime,cfg,io){
 }
 
 function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
- const admissionBatch=first,started=env.now(),root='confirmed_install_'+cfg.epoch+'_',key=root+'c15_due_v1';
+ const started=env.now(),root='confirmed_install_'+cfg.epoch+'_',key=root+'c15_due_v1';
  const c=_confirmedInputCanonical_,same=(a,b)=>c(a)===c(b),hash=v=>env.hash(c(v));
  const ptr=k=>JSON.parse(env.get(root+k)||'null'),input=_confirmedInputGasPort_(cfg);
  const authority=_makeConfirmedInputAuthority_(input,cfg);
@@ -743,39 +743,7 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
    tasks.some(t=>t.windowSha===waitTask.windowSha&&t.state!=='READBACK_VERIFIED')&&
    env.get(root+'joint_market734_'+waitTask.date)===null&&env.get(root+'archive_day_'+waitTask.date+'_save')===null?
    {reason:d.returnedBeforeJournal,windowSha:waitTask.windowSha,date:waitTask.date,runDay:waitTask.runDay,planSha:waitTask.planSha}:null;
-  function referenceFence(){
-   if(a.operationMode!=='C_ONLY'||!exactRestore||!resolved||old?.state!=='CLEAN'||!w.tasks.every(t=>t.deadline<=env.now())||
-      !w.tasks.every(t=>t.fullRole===false)||clock.retired?.length||hold()||
-      !d||d.headSha!==hash(v.head)||d.sourceSha!==s.sourceSha||d.sourceGeneration!==v.source.sourceGeneration||
-      clock.positions.includes(d.position)||!waitTask||!same({...clock,sha:hash(clock)},ptr('c15_clock_ack'))||
-      !_confirmedC15RestoreAnchor734_(authority,restore,v))return null;
-   const props=PropertiesService.getScriptProperties(),all=props.getProperties();
-   const route=JSON.parse(all.portfolio_c46_operating_route_v1||'null');
-   if(!admissionBatch||!same(all,admissionBatch)||route?.schema!=='C46_SINGLE_ROUTE_V1'||
-      route.projectId!==cfg.projectId||route.mode!=='LEGACY'||route.binding!==null||!route.claims||Object.keys(route.claims).length||
-      !same(route.roles,{DISPATCH:cfg.triggers.runConfirmedC15Dispatcher734.uid,
-       BACKUP:cfg.triggers.runConfirmedPortableBackup2230.uid,CONTROL:ptr('renew_uid_734').uid})||
-      ['backup_clock_window_v1','c15_successor_intent','c15_successor_ref','c2_route'].some(k=>all[root+k]!==undefined))return null;
-   if(!_c15ReferenceParent734_(adapter,s,old,all,root,env.hash))return null;
-   for(const k of Object.keys(all)){
-    if(!k.startsWith(root))continue;
-    const name=k.slice(root.length);
-    if(/^(rolling734_|pilot734_|joint_market734_|archive_day_)/.test(name)){
-     const status=JSON.parse(all[k])?.state;
-     if(['STARTED','PERSISTED'].includes(status)||w.tasks.some(t=>name.includes(t.date))&&
-        !['VERIFIED_READBACK','VERIFIED','COMPLETED'].includes(status))return null;
-    }
-    if(name.startsWith('c15_maintenance_')){
-     const m=_confirmedC15MaintenanceStatus734_(all[k],name.slice('c15_maintenance_'.length),env.hash,c);
-     if(!m||m.invalid||m.status==='CLAIMED')return null;
-    }
-   }
-   const end=Math.min(old.view.auditAt,old.expiresAt,a.expiresAt,w.expiresAt,checked.controlUntil,s.renewalUntil);
-   if(!Number.isSafeInteger(end)||env.now()>=end||checked.controlSha!==s.controlSha||
-      !same(v,authority.inspect())||!same({...clock,sha:hash(clock)},ptr('c15_clock_ack'))||plan.inventory(_snapshotGasOwnerTriggerInventory_())!=='TARGET_UNAUTHORIZED')return null;
-   return {stable:()=>env.now()<end&&same(all,props.getProperties())};
-  }
-  return {...(old?.state==='CLEAN'&&old.pointerSha!==adapter.pointers(s)?{referenceFence}:{}),complete:true,uncertain:false,restoreVerified:exactRestore,...continuity,revision:w.revision,policySha:w.policySha,
+  return {complete:true,uncertain:false,restoreVerified:exactRestore,...continuity,revision:w.revision,policySha:w.policySha,
    sourceSha:s.sourceSha,tasks,separateMaintenance:true,...(priorImpactWait?{priorImpactWait}:{}),
    shardsSha:hash(priorImpactWait?[workRef,tasks,priorImpactWait]:[workRef,tasks]),pointerSha:adapter.pointers(s),
    auditAt:Math.min(w.expiresAt,w.auditAt),missed,rollover:proposal,maintenanceRecovery:maintenanceProposal?{position:maintenanceProposal.position,claimSha:maintenanceProposal.claimSha,retryAt:maintenanceProposal.retryAt,route:maintenanceProposal.route}:null,expiredSlotVerified,
@@ -1072,20 +1040,4 @@ function _runConfirmedC15Owner734_(event,cfg,plan,env,ports,first=null){
  });
  adapter=_makeConfirmedC15Adapter734_(cfg,plan,io);
  return adapter.scheduled(event);
-}
-
-
-// Test a reversible clock delta against the original digest. Never infer
-// previous values for any other pin or edit an acknowledgement.
-function _c15ReferenceParent734_(adapter,s,old,all,root,digest){
- const c=_confirmedInputCanonical_,h=v=>digest(c(v)),raw=all[root+'c15_clock_ack'];
- if(!raw||old.state!=='CLEAN'||!old.pointerSha||!s.inputPins)return false;
- const {sha,...clock}=JSON.parse(raw),{deferred:d,cooldowns,...before}=clock;
- if(sha!==h(clock)||!d||!Number.isSafeInteger(d.position)||!Array.isArray(clock.positions)||
-    clock.positions.includes(d.position)||d.headSha!==h(s.head)||d.sourceSha!==s.sourceSha)return false;
- const rest=(cooldowns||[]).filter(row=>row[0]!==d.position);
- const pins=['rolling_nav_inbox_observation_ref','c15_work_ref','c15_change_epoch','c15_registry_ref','c15_guard_ref'].map(k=>all[root+k]??null);
- if(h([...pins,raw])!==s.inputPins)return false;
- const prior=rest.length?[{...before,cooldowns:rest}]:[before,{...before,cooldowns:[]}];
- return prior.some(v=>adapter.pointers({...s,inputPins:h([...pins,c({...v,sha:h(v)})])})===old.pointerSha);
 }
