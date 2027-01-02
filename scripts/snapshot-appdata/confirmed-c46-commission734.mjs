@@ -10,6 +10,19 @@ export function validateGasUnit(text){
  parse(text,{ecmaVersion:2020,sourceType:'script'});
  new vm.Script(text);
 }
+export function referenceUnit(){
+ const names=[['c15-dependency734','_c15ReferenceParent734_'],['c15-source-frontier734','_makeConfirmedC15Adapter734_'],['c15-dependency734','_runConfirmedC15Owner734_']];
+ const parts=[],declarations=[];
+ for(const [file,name] of names){
+  const source='confirmed-'+file+'.gs.txt',ctx=vm.createContext({});
+  vm.runInContext(readFileSync(new URL(source,import.meta.url),'utf8'),ctx);
+  const code=ctx[name].toString();
+  declarations.push({source,name,sha256:digest(code)});parts.push(code);
+ }
+ const text=parts.join('\n')+'\n';
+ validateGasUnit(text);
+ return {text,manifest:{mode:'ADD_HELPER_REPLACE_TWO_EXACT_DECLARATIONS',sha256:digest(text),declarations}};
+}
 export function commissionUnit(active=false){
  const files={
   'c46-native734':'_c46Commission734_ _c46CommissionGrant734_ _c46GrantNamespace734_ _c46GrantRecordPort734_ _c46RetainedHandoff734_ _c46NativeRouteStore734_ _c46NativeProofPort734_ _c46LocalPinMetadata734_ _c46ReadRetained734_ _c46RetainedPreflight734_',
@@ -40,13 +53,13 @@ export function commissionUnit(active=false){
  // Keep legacy globals untouched, even when a candidate declaration shadows one.
  const refs=t=>[...new Set(t.match(/\b_[A-Za-z0-9]+_\b/g))];
  const symbols=new Map();
- for(const file of [...(active?['portable-backup','c2-owner734','c46-dependency-plan734']:[]),'c4-display734','c4-control734','c4-backup734','c4-packed-runtime734','c4-raw-pack734',
+ for(const file of [...(active?['portable-backup','c2-owner734','c46-dependency-plan734','c15-dependency734']:[]),'c4-display734','c4-control734','c4-backup734','c4-packed-runtime734','c4-raw-pack734',
   'c4-checkpoint-calculator734','c42-public-nav734','c42-changed-input734','c42-release-connection734',
   'c45-autonomous-control734','c45-physical-connection734','c45-unified-process734',
   'c46-common-lineage734','c46-independent-lanes734','c46-native734','c46-business734']){
   const source='confirmed-'+file+'.gs.txt',ctx=vm.createContext({});
   vm.runInContext(readFileSync(new URL(source,import.meta.url),'utf8'),ctx);
-  for(const [name,fn] of Object.entries(ctx))if(typeof fn==='function')symbols.set(name,{source,code:fn.toString()});
+  for(const [name,fn] of Object.entries(ctx))if(typeof fn==='function'&&(file!=='c15-dependency734'||name==='_c15ReferenceParent734_'))symbols.set(name,{source,code:fn.toString()});
  }
  const roots=active?['_c46Callback734_','_makeC46GasCommonCandidate734_','_c46InspectPreservation734_']:[];
  const queue=new Set([...roots,...refs(parts.join('\n'))]);
@@ -64,10 +77,10 @@ export function commissionUnit(active=false){
   'function _ownerC46Inactive734_(action,page){\n'+body+'\nreturn _c46Commission734_(action,page);\n}\n';
  validateGasUnit(text);
  const external=refs(body).filter(n=>n!=='_c45_'&&n!=='_ownerC46Runtime734_'&&!declarations.some(d=>d.name===n)).sort();
- return {text,manifest:{unit:active?'OwnerC46Runtime734.gs':'OwnerC46Inactive734.gs',sha256:digest(text),declarations,external}};
+ return {text,manifest:{unit:active?'OwnerC46Runtime734.gs':'OwnerC46Inactive734.gs',sha256:digest(text),declarations,external,...(active?{referenceAdapter:referenceUnit().manifest}:{})}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- const {text,manifest}=commissionUnit(process.argv.includes("--runtime"));
- if(!process.argv.includes('--runtime')&&!process.argv.includes('--source'))manifest.runtime=commissionUnit(true).manifest;
+ const {text,manifest}=process.argv.includes("--reference")?referenceUnit():commissionUnit(process.argv.includes("--runtime"));
+ if(!process.argv.includes('--reference')&&!process.argv.includes('--runtime')&&!process.argv.includes('--source'))manifest.runtime=commissionUnit(true).manifest;
  process.stdout.write(process.argv.includes('--source')?text:JSON.stringify(manifest,null,2)+'\n');
 }

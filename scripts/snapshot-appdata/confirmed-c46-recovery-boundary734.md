@@ -726,3 +726,72 @@ CURRENT, intact restore and journal proofs, unexpired independent release
 and an owner-verified handoff. POINTER_MISMATCH or AUDIT_DUE still stops
 cutover. No automatic pointer repair or transition from a read observation.
 Rollback remains subject to the preceding unchanged-head/reverse proof.
+
+### 2027-01-02 KST — missed frontier and immutable archive lineage
+
+**NO-GO for live installation.** The 10:02 observation established stable
+POINTER_MISMATCH with exact C15 restore. It did not identify the changed
+pin or establish an independent C46 restore. The renewal race is separate.
+
+Build the two artifacts from this directory. Compare their file hashes
+and individual declarations with confirmed-c46-commission734.manifest.json.
+
+    node confirmed-c46-commission734.mjs --reference --source > /tmp/reference.gs
+    node confirmed-c46-commission734.mjs --runtime --source > /tmp/runtime.gs
+    sha256sum /tmp/reference.gs /tmp/runtime.gs
+
+The reference artifact adds _c15ReferenceParent734_ and replaces only
+_makeConfirmedC15Adapter734_ and _runConfirmedC15Owner734_. Do not append
+duplicate declarations. The reviewed source-poll consumer hashes both
+replacements. Existing pinned old/new consumer rebind tables do not
+authorize these new bytes. Verify the helper separately against the
+manifest. Never install a partial adapter under an old consumer grant.
+Keep the inactive unit unchanged. Its release cannot authorize execution.
+
+**One separately authorized read.** From the private owner context use one
+_c46ReadEpoch734_ instance, capture basis/all and the exact LEGACY route,
+then the compiled inspectOutstanding(env,legacy,basis,state,all). Check the
+same epoch after reading, including unchanged route, clock and index. Do
+not call scheduled handlers or emit the returned private graph. Return
+only dueStatus, previousClockMatches, prior scope/seed verification, permit
+expiry, work/restore continuity, counts of obligations/positions/ACKs,
+deferred position, claims, pending, audit and lease validity, digest of
+proposal, referenceOnly, current pointer equality, external restore status
+and post-read stability. Check actual approved work projection against the
+stored view (including tasks, shards, frontier, audit and maintenance) with
+read-only replay in isolation. A digest mismatch alone cannot recover old
+component values. If the exact reversible prior clock does not authenticate
+the old pointer, stop. Obtain authenticated prior property bytes from an
+existing retained generation or a separately reviewed reconciliation design.
+Do not guess values of the old change epoch, NAV grant, head or other pins.
+
+**Candidate behaviour after separate installation authorization.** Only a
+natural C_ONLY dispatcher with exact same verified projection, expired work,
+valid authority, deferred clock on the same head/source, exact C15 restore,
+no active effect or competing route and unchanged admission batch may CAS
+the pointer and generation. It retains the old digest and pointer in
+referenceParent. MISSED_REFERENCE_RECONCILED exits without a second wake.
+Original clock, positions, deferred, work and journals remain unchanged.
+A later missed hold is expected until separately authorized recovery.
+Compare stored parent and current digest after a lost response. Do not
+repeat a financial action. No pending obligation is an execution permit.
+
+**Release boundary.** Preserve the old immutable inactive reference in
+handoff.body.lineage.priorRef and exact priorConfig in a separately
+reviewed release. Verify prior proposal, receipt, role UIDs, retained permit
+scope, inventory seed, index and namespace identity. Expiry is history only.
+A runtime digest is not the namespace candidateSha. An identity change
+requires an explicitly reviewed migration before proceeding. Never overwrite
+the old index. Read-only mismatch proposals cannot be activated. DRAIN and
+ACTIVATE still require CURRENT, fresh reviewed handoff, independent external
+restore/readback and unchanged existing owner gates. The current issuer
+only emits inactive records and requires actual Issue comment evidence.
+The Issue comment cap provides no alternate authority. No active release
+issuer, new receipt transport or owner approval is supplied by this change.
+Resolve these and the consumer binding before any installation.
+
+For rollback preserve both original declarations, route and evidence first.
+Before any effect, restore only independently verified matching code and
+authority under the owner fence. Do not rewind a committed due generation,
+erase the historical permit or revert financial state. After DRAIN/OPEN
+the existing reverse proof and recovery rules above remain mandatory.

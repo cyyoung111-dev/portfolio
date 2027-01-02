@@ -975,3 +975,105 @@ test('C46 compiled handoff carries fifteen elapsed occurrences through the year 
  f.auth.inspectRollback=()=>({pending:true});assert.throws(run,/RESTORE/)
  assert.equal(calls.source+calls.writer,0)
 })
+test('C15 missed reference CAS preserves 15 occurrences through compiled C46 handoff',async()=>{
+ const {commissionUnit}=await import('./confirmed-c46-commission734.mjs')
+ const f=fixture({asOf:'2027-01-02'}),{x,cfg,env,b,owner,live,h,issue,put,root,t,calls}=f
+ const {text}=commissionUnit(true);vm.runInContext(text,x)
+ const inspect=x._ownerC46Runtime734_().inspectOutstanding
+ const a=owner.approval,roles={DISPATCH:'uid0',BACKUP:'uid1',CONTROL:'uid2'}
+ const state={mode:'LEGACY',epoch:'test',candidateSha:h('candidate'),roles,claims:{},retainedPermit:{until:t.now-1}}
+ const routes=['MARKET_DATE','MARKET_DATE','MARKET_DATE','MARKET_DATE','DISPLAY','FX_DATE','JOINT_DATE','EVALUATE_DATE','HISTORY_DATE','DISPLAY','JOINT_DATE','EVALUATE_DATE','HISTORY_DATE','NH_SESSION','HISTORY_DATE']
+ a.windows=routes.map((s,i)=>{
+  const date='2026-12-'+[30,29,29,30,30,30,29,29,29,31,30,30,30,30,29][i],route='C_'+s
+  const k=[date,route,i===2||i===3?'NAV':'base']
+  return {...a.windows[0],date,route,operation:route,state:'DUE',jobSha:h([k,i]),obligationSha:h(k),runDay:date==='2026-12-29'?day:date,
+   earliest:Date.parse(date==='2026-12-29'?day:date)+(i===6?0:100+i),deadline:i===6?Date.parse(day+'T21:45:00+09:00'):Date.parse(date==='2026-12-29'?day:date)+3600000+i}
+ })
+ a.workRef=issue('c15-work-734',{auditAt:a.expiresAt,revision:1,ownerReviewed:true,targetSha:a.targetSha,policySha:a.policySha,source:live.source,
+  expiresAt:a.expiresAt,tasks:a.windows.map(w=>({...w,windowSha:h(w)}))})
+ put('c15_work_ref',a.workRef);put('backup_evidence_checkpoint_v1',{sha:h('checkpoint')})
+ const clock={positions:[4,1,0],workSha:a.workRef.sha,deferred:{position:6,claimSha:h('deferred'),sourceSha:h(live.source),headSha:h(live.head),sourceGeneration:16}}
+ put('c15_clock_ack',{...clock,sha:h(clock)})
+ delete b[root+"c2_route"]
+
+
+ vm.runInContext(read('confirmed-c46-native734.gs.txt'),x)
+ x.Date=class extends Date{static now(){return t.now}}
+ x.Utilities={getUuid:()=>hash('nonce'),newBlob:s=>({getBytes:()=>Buffer.from(s)})}
+ const lanes=vm.runInContext('CONFIRMED_REGULAR_SCHEDULES_.map(t=>t.handler)',x)
+ const inventory=owner.plan.target.slice().sort((x,y)=>x.handler.localeCompare(y.handler))
+ const baselineSha=h(42),dependencies=['RENEWAL','READINESS','CONSUMER','SOURCE_WINDOWS','EXCLUSION','BACKUP_RESTORE','MIDNIGHT']
+ Object.assign(a,{operationMode:'C_ONLY',mode:'CONFIRMED',triggerUid:'uid0',baselineSha,approvedAt:t.now-30000,notBefore:t.now-20000,lanes,verified:Object.fromEntries(dependencies.map(k=>[k,true]))})
+ put('c15_projection_v1',{...JSON.parse(b[root+'c15_projection_v1']),inventory,baselineSha})
+ const io=x._confirmedC15GasPorts734_(cfg,owner.plan,{hash}),ad=x._makeConfirmedC15Adapter734_(cfg,owner.plan,io)
+ const {deferred,...before}=clock
+ b[root+'c15_clock_ack']=x._confirmedInputCanonical_({...before,sha:h(before)})
+ const key=root+'c15_due_v1',st=io.batch(key),j=a.windows[6],id=h([j.date,j.lane,j.planSha,j.jobSha,st.sourceSha])
+ put('c15_clock_ack',{...clock,sha:h(clock)})
+ const body={version:1,state:'CLEAN',generation:36,expiresAt:a.expiresAt,pointerSha:ad.pointers(st),view:{auditAt:a.expiresAt,revision:1,sourceSha:st.sourceSha,count:2,maintenanceMissed:1,next:[j.earliest,j.deadline,lanes.indexOf(j.lane),j.date,id]}}
+ put('c15_due_v1',{body,sha:h(body)})
+
+ x.LockService={getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})}
+ const nh=a.windows[13],session={version:1,route:nh.route,status:'VERIFIED',windowSha:h(nh),obligationSha:nh.obligationSha,
+  job:h('job'),runId:h('run'),pointerSha:h('old'),at:nh.earliest,deadline:nh.deadline}
+ put('c15_maintenance_C_NH_SESSION',{body:session,sha:h(session)})
+ const route='portfolio_c46_operating_route_v1',c=x._confirmedInputCanonical_
+ Object.assign(state,{revision:7,binding:null,projectId:cfg.projectId,schema:'C46_SINGLE_ROUTE_V1'})
+ const inventorySeed=[],config={epoch:state.epoch,projectId:cfg.projectId,candidateSha:state.candidateSha,
+  idBinding:{schema:'C46_FIXED_ID_V2',seedSha:h(inventorySeed)},verifierSha:h('inactive'),externalFolderId:'isolated'}
+ const grant={schema:'C46_INACTIVE_GRANT_PROPOSAL_V1',scope:'C46_INACTIVE_RETAINED_ONLY',projectId:cfg.projectId,
+  legacyEpoch:cfg.epoch,approvalSha:a.ref.sha,workSha:a.workRef.sha,registrySha:a.registryRef.sha,headSha:h(live.head),
+  consumerSha:a.consumerSha,roles,config,inventory:inventorySeed,until:t.now-1,replaces:null}
+ const prior=issue('c46-release-734',{...grant,proposalSha:h(grant),approvedAt:t.now-1000,ownerApproved:true,approvalReceipt:'issue734-comment-123'})
+ put('c46_release_ref',prior)
+ state.retainedRef={id:'synthetic',sha:h('index')}
+ state.retainedPermit={from:t.now-1000,until:grant.until,releaseSha:prior.sha,purpose:'C46_RETAINED_CACHE_ONLY',
+  scope:h(['C46_RETAINED_V1',cfg.projectId,cfg.epoch,state.epoch,state.candidateSha,config.verifierSha,config.idBinding])}
+ b[route]=c(state)
+ const run=()=>x.runConfirmedC15Dispatcher734({triggerUid:'uid0'}).outcome
+ const basisNow=()=>x._c46LegacyBasis734_(env,cfg,f.ports,b)
+ const idx=x._confirmedC15Index734_
+ let view
+ x._confirmedC15Index734_=(...args)=>view=idx(...args)
+ assert.equal(run(),'MISSED_WINDOW_HELD')
+ assert.equal(view.next[1],Date.parse(day+'T21:45:00+09:00'));assert.equal(view.count,2);assert.equal(view.maintenanceMissed,1)
+ body.view=view
+ put('c15_due_v1',{body,sha:h(body)})
+ put('c15_change_epoch',2)
+ const priorDue=b[key],oldClock=b[root+'c15_clock_ack']
+ assert.equal(basisNow().dueStatus,'POINTER_MISMATCH')
+ const review=inspect(env,cfg,basisNow(),state,b)
+ assert.equal(review.body.lineage.previousClockMatches,false)
+ assert.equal(review.body.referenceOnly,true);assert.equal(review.body.executionAuthorized,false)
+ assert.equal(review.sha,inspect(env,cfg,basisNow(),state,b).sha)
+ assert.throws(()=>inspect(env,cfg,basisNow(),{...state,candidateSha:h('different')},b),/NAMESPACE/)
+ const changed={...body,view:{...body.view,tasksSha:h('changed')}}
+ put('c15_due_v1',{body:changed,sha:h(changed)})
+ assert.equal(run(),'MISSED_WINDOW_HELD')
+ b[key]=priorDue
+ put('joint_market734_'+past,{state:'STARTED'})
+ assert.throws(run,/JOURNAL_UNCERTAIN/);assert.equal(b[key],priorDue);delete b[root+'joint_market734_'+past]
+ assert.equal(run(),'MISSED_WINDOW_HELD');assert.equal(b[key],priorDue)
+ delete b[root+'c15_change_epoch']
+ assert.equal(inspect(env,cfg,basisNow(),state,b).body.lineage.previousClockMatches,true)
+ const oldRestore=f.auth.inspectRollback
+ f.auth.inspectRollback=()=>({pending:true})
+ assert.equal(run(),'MISSED_WINDOW_HELD');assert.equal(b[key],priorDue)
+ f.auth.inspectRollback=oldRestore
+ b[route]=c({...state,claims:{DISPATCH:{id:h(7)}}})
+ assert.equal(run(),'MISSED_WINDOW_HELD');assert.equal(b[key],priorDue);b[route]=c(state)
+ let race=true
+ x.LockService={getScriptLock:()=>({tryLock:()=>{if(race)put('c15_change_epoch',3);return true},releaseLock(){}})}
+ assert.equal(run(),'CAS_HELD');assert.equal(b[key],priorDue);race=false;delete b[root+'c15_change_epoch']
+ assert.equal(run(),'MISSED_REFERENCE_RECONCILED')
+ assert.equal(JSON.parse(b[key]).body.referenceParent.sha,JSON.parse(priorDue).sha)
+ assert.equal(basisNow().dueStatus,'CURRENT')
+ const proposal=inspect(env,cfg,basisNow(),state,b)
+ assert.equal(proposal.body.referenceOnly,false);assert.equal(proposal.body.executionAuthorized,false)
+ assert.equal(proposal.body.groups.flatMap(g=>g.occurrences).length,15)
+ assert.equal(b[root+'c15_clock_ack'],oldClock)
+ const done=b[key]
+ assert.equal(run(),'MISSED_WINDOW_HELD')
+ assert.equal(b[key],done)
+ assert.equal(calls.source+calls.writer,0)
+})

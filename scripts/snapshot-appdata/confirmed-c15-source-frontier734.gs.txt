@@ -243,7 +243,23 @@ function _makeConfirmedC15Adapter734_(cfg,plan,io){
     !!outstanding&&!!candidate&&view.missedCount>0&&/^[a-f0-9]{64}$/.test(view.missedSha||'')&&
     view.next[0]<=io.now()&&view.next[1]>io.now();
    if(!keepOutstanding&&(edge?.previous!==id||!replacement||edge.verified!==true||
-      (replacement.state!=='READBACK_VERIFIED'&&replacement.deadline<=io.now())))return stop('MISSED_WINDOW_HELD');
+      (replacement.state!=='READBACK_VERIFIED'&&replacement.deadline<=io.now()))){
+    // Only the reference may change. Rebuild from verified work, keep the
+    // expired frontier and return without entering wake/dispatch again.
+    if(old.state==='CLEAN'&&!dispatchStarted&&!edge&&!proof.audited&&!proof.rollover&&!proof.maintenanceRecovery&&
+       outstanding&&proof.separateMaintenance===true&&proof.restoreVerified===true&&
+       old.pointerSha!==proof.pointerSha&&/^[a-f0-9]{64}$/.test(old.pointerSha)&&
+       old.expiresAt===a.expiresAt&&old.view.auditAt>io.now()&&same(old.view,view)&&
+       Number.isSafeInteger(old.generation+1)&&typeof proof.referenceFence==='function'){
+     const fence=proof.referenceFence();
+     if(fence){
+      const next={...old,generation:old.generation+1,pointerSha:proof.pointerSha,
+       referenceParent:{sha:hash(old),pointerSha:old.pointerSha,generation:old.generation}};
+      return stop(cas(s,next,fence)?'MISSED_REFERENCE_RECONCILED':'CAS_HELD');
+     }
+    }
+    return stop('MISSED_WINDOW_HELD');
+   }
   }
   if(proof.maintenanceRecovery){
    if(proof.rollover||typeof io.commitMaintenanceRecovery!=='function')return stop('MAINTENANCE_RECOVERY_HELD');
